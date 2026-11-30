@@ -50,7 +50,7 @@ const findFolder = (evidenceId: string, folderId: string) =>
 const findItem = (evidenceId: string, folderId: string, itemId: string) => findFolder(evidenceId, folderId)?.items.find((i) => i.id === itemId);
 
 /** Photos waiting on the check screen: one from the camera, or several picked from the gallery. */
-type Checking = { files: File[]; at: number; itemId: string; replaceId?: string; createdExtra?: boolean };
+type Checking = { files: File[]; at: number; itemId: string; replaceId?: string; createdExtra?: boolean; savedAny?: boolean };
 /** A saved photo being turned or reframed again from its original. */
 type Reframing = { itemId: string; photo: EvidencePhoto; file: Blob };
 
@@ -63,7 +63,8 @@ function FolderView({ e, folder }: { e: EvidenceSet; folder: EvidenceFolder }) {
   const [last, setLast] = useState<string | undefined>();
   const [filter, setFilter] = useState<Filter>('all');
   const [openItem, setOpenItem] = useState<string | null>(null);
-  const [extra, setExtra] = useState(false);
+  /** The add-a-photo sheet, open with the subfolder it starts on. */
+  const [extra, setExtra] = useState<string[] | null>(null);
   const [check, setCheck] = useState<Checking | null>(null);
   const [reframe, setReframe] = useState<Reframing | null>(null);
   const p = progressOf(folder.items);
@@ -91,9 +92,10 @@ function FolderView({ e, folder }: { e: EvidenceSet; folder: EvidenceFolder }) {
     if (c.at + 1 < c.files.length) setCheck({ ...c, at: c.at + 1, replaceId: undefined });
     else {
       setCheck(null);
-      // A photo name added on site that ended up with no photo is not kept.
+      // A photo name added on site that ended up with no photo is not kept. (A photo saved
+      // moments ago may not be on the item yet, hence savedAny.)
       const it = findItem(e.id, folder.id, c.itemId);
-      if (c.createdExtra && it && !it.photos.length) void deleteItem(e.id, c.itemId);
+      if (c.createdExtra && !c.savedAny && it && !it.photos.length) void deleteItem(e.id, c.itemId);
     }
   };
 
@@ -114,7 +116,7 @@ function FolderView({ e, folder }: { e: EvidenceSet; folder: EvidenceFolder }) {
       () => toast('The photo could not be saved. Please take it again.', 'bad'),
     );
     if (then === 'all' || then === 'another') setCheck(null);
-    else nextChecked(c);
+    else nextChecked({ ...c, savedAny: true });
   };
 
   /** Shows the reference first when there is one (and the engineer wants that), else opens the camera. */
@@ -177,8 +179,13 @@ function FolderView({ e, folder }: { e: EvidenceSet; folder: EvidenceFolder }) {
             {g.path.length ? (
               <div className="group-head">
                 <span>{itemPath({ path: g.path }).join(' › ')}</span>
-                <span className="tnum">
-                  {g.items.filter((i) => !isMissing(i)).length}/{g.items.length}
+                <span className="row" style={{ gap: 10 }}>
+                  <span className="tnum">
+                    {g.items.filter((i) => !isMissing(i)).length}/{g.items.length}
+                  </span>
+                  <button className="group-add" onClick={() => setExtra(g.path)} aria-label={`Add a photo to ${itemPath({ path: g.path }).join(' › ')}`}>
+                    <Plus /> Add
+                  </button>
                 </span>
               </div>
             ) : null}
@@ -203,7 +210,7 @@ function FolderView({ e, folder }: { e: EvidenceSet; folder: EvidenceFolder }) {
           </p>
         ) : null}
 
-        <button className="btn btn-block" onClick={() => setExtra(true)}>
+        <button className="btn btn-block" onClick={() => setExtra([])}>
           <Plus /> Add a photo not on the list
         </button>
       </main>
@@ -324,15 +331,22 @@ function FolderView({ e, folder }: { e: EvidenceSet; folder: EvidenceFolder }) {
           onDiscard={() => setReframe(null)}
         />
       ) : null}
-      <ExtraSheet
-        open={extra}
-        folder={folder}
-        onClose={() => setExtra(false)}
-        onTake={(path, name, from) => {
-          setExtra(false);
-          camera.open({ extra: { path, name } }, from);
-        }}
-      />
+      {extra ? (
+        <ExtraSheet
+          key={extra.join('/')}
+          folder={folder}
+          startPath={extra}
+          onClose={() => setExtra(null)}
+          onTake={(path, name, from) => {
+            setExtra(null);
+            camera.open({ extra: { path, name } }, from);
+          }}
+          onAddTo={(itemId, from) => {
+            setExtra(null);
+            camera.open({ itemId }, from);
+          }}
+        />
+      ) : null}
     </div>
   );
 }
@@ -614,28 +628,47 @@ function PhotoSheet({
   );
 }
 
+/**
+ * Adds a photo name that is not on the list: pick where it goes (no subfolder, a subfolder
+ * already in this folder, or a new one), type the name, and the camera opens. Typing
+ * "EPSON > Loader Robot" in the name still works as it does in the master list.
+ */
 function ExtraSheet({
-  open,
   folder,
+  startPath,
   onClose,
   onTake,
+  onAddTo,
 }: {
-  open: boolean;
   folder: EvidenceFolder;
+  /** The subfolder chosen to begin with, e.g. from that subfolder's "Add". */
+  startPath: string[];
   onClose: () => void;
   onTake: (path: string[], name: string, from: 'camera' | 'gallery') => void;
+  /** The name is already here: add another photo to that item instead. */
+  onAddTo: (itemId: string, from: 'camera' | 'gallery') => void;
 }) {
+  const keyOf = (p: string[]) => p.map((x) => safeName(x).toLowerCase()).join('/');
+  // Subfolders already in this folder, in list order.
+  const subs = [...new Map(folder.items.filter((i) => i.path.length).map((i) => [keyOf(i.path), i.path])).values()];
+  const [where, setWhere] = useState<string>(keyOf(startPath));
+  const [newSub, setNewSub] = useState('');
   const [text, setText] = useState('');
-  const shot = parseCell(text);
-  const clash = !!shot && nameClash(folder, shot.path, shot.name);
-  const ok = !!shot && !clash;
+
+  const base = where === 'new' ? newSub.split('>').map((x) => safeName(x)).filter(Boolean) : (subs.find((p) => keyOf(p) === where) ?? []);
+  const typed = parseCell(text);
+  const shot = typed ? { path: [...base, ...typed.path], name: typed.name } : null;
+  const clashItem = shot ? folder.items.find((i) => keyOf([...i.path, i.name]) === keyOf([...shot.path, shot.name])) : undefined;
+  const clash = !!shot && (!!clashItem || nameClash(folder, shot.path, shot.name));
+  const ok = !!shot && !clash && (where !== 'new' || base.length > 0);
   const take = (from: 'camera' | 'gallery') => {
-    if (!shot || clash) return;
-    setText('');
+    if (!shot || !ok) return;
     onTake(shot.path, shot.name, from);
   };
+  const where2 = [safeName(folder.name), ...(shot ? [...itemPath(shot), itemName(shot)] : itemPath({ path: base }))];
+
   return (
-    <Sheet open={open} onClose={onClose} title="Photo not on the list">
+    <Sheet open onClose={onClose} title="Add a photo not on the list">
       <form
         className="stack"
         onSubmit={(ev) => {
@@ -643,17 +676,52 @@ function ExtraSheet({
           take('camera');
         }}
       >
+        <div className="field">
+          <span className="label">Where in {folder.name}</span>
+          <div className="chip-wrap" role="radiogroup" aria-label="Subfolder">
+            <button type="button" role="radio" aria-checked={where === ''} className={where === '' ? 'on' : ''} onClick={() => setWhere('')}>
+              No subfolder
+            </button>
+            {subs.map((p) => (
+              <button key={keyOf(p)} type="button" role="radio" aria-checked={where === keyOf(p)} className={where === keyOf(p) ? 'on' : ''} onClick={() => setWhere(keyOf(p))}>
+                {itemPath({ path: p }).join(' › ')}
+              </button>
+            ))}
+            <button type="button" role="radio" aria-checked={where === 'new'} className={where === 'new' ? 'on' : ''} onClick={() => setWhere('new')}>
+              <Plus /> New subfolder
+            </button>
+          </div>
+        </div>
+        {where === 'new' ? (
+          <label className="field">
+            <span className="label">New subfolder name</span>
+            <input value={newSub} onChange={(ev) => setNewSub(ev.target.value)} placeholder="e.g. EPSON" autoFocus enterKeyHint="next" />
+          </label>
+        ) : null}
         <label className="field">
           <span className="label">Photo name</span>
-          <input value={text} onChange={(ev) => setText(ev.target.value)} placeholder="e.g. EPSON > Loader Robot_Base" autoFocus enterKeyHint="go" />
-          {clash ? (
-            <span className="hint bad">That name is already in {folder.name}. Open it there to add another photo.</span>
-          ) : shot ? (
-            <span className="hint mono wrap-anywhere">
-              Saved as {[safeName(folder.name), ...itemPath(shot), itemName(shot)].join('/')}.jpg
-            </span>
-          ) : null}
+          <input value={text} onChange={(ev) => setText(ev.target.value)} placeholder="e.g. Loader Robot base" autoFocus={where !== 'new'} enterKeyHint="go" />
         </label>
+        <div className="extra-path mono small wrap-anywhere">
+          {where2.join(' / ')}
+          {shot ? '.jpg' : ' /'}
+        </div>
+        {clash ? (
+          <div className="banner info">
+            <span className="stack" style={{ gap: 8 }}>
+              <span>
+                <b>{clashItem ? itemName(clashItem) : shot ? itemName(shot) : ''}</b> is already here.
+              </span>
+              {clashItem ? (
+                <span className="row">
+                  <button type="button" className="btn btn-sm btn-primary" onClick={() => onAddTo(clashItem.id, 'camera')}>
+                    <Camera /> Add another photo to it
+                  </button>
+                </span>
+              ) : null}
+            </span>
+          </div>
+        ) : null}
         <div className="btn-row">
           <button type="submit" className="btn btn-accent" disabled={!ok}>
             <Camera /> Take photo

@@ -478,3 +478,12 @@ button.ck-item { width: 100%; border: 0; background: transparent; text-align: le
 .ck-box svg { width: 20px; height: 20px; }
 .ck-tick.on { background: color-mix(in srgb, var(--accent-weak) 60%, transparent); }
 .ck-tick.on .ck-box { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+
+/* Adding a photo not on the list: pick a subfolder, type a name. */
+.chip-wrap { display: flex; flex-wrap: wrap; gap: 8px; }
+.chip-wrap button { display: inline-flex; align-items: center; gap: 4px; min-height: 40px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); font: inherit; font-weight: 500; font-size: 14px; cursor: pointer; }
+.chip-wrap button svg { width: 16px; height: 16px; }
+.chip-wrap button.on { background: var(--primary); color: var(--on-primary); border-color: var(--primary); }
+.extra-path { padding: 10px 12px; border-radius: 10px; background: var(--surface-2); color: var(--muted); }
+.group-add { display: inline-flex; align-items: center; gap: 3px; border: 0; background: transparent; color: var(--accent-ink); font: inherit; font-weight: 600; letter-spacing: 0.04em; cursor: pointer; padding: 6px 2px; margin: -6px 0; }
+.group-add svg { width: 14px; height: 14px; }
