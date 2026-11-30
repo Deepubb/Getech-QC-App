@@ -84,6 +84,8 @@ interface AppState {
   importReferences(file: Blob, fileName: string, machine: string, onProgress?: (done: number, total: number) => void): Promise<{ saved: number; unmatched: number }>;
   removeReferences(machine: string): Promise<void>;
   setRefSource(evidenceId: string, source: string): Promise<void>;
+  /** Ticks or unticks one checklist item for this machine. */
+  setCheck(evidenceId: string, key: string, ticked: boolean): Promise<void>;
 
   /** Replaces the checklists with a newly uploaded Excel, on this phone only. */
   saveChecklists(book: ChecklistBook): Promise<void>;
@@ -480,6 +482,20 @@ export const useApp = create<AppState>((set, get) => ({
   async removeReferences(machine) {
     await deleteReferences(refMachine(machine));
     set({ refsRev: get().refsRev + 1 });
+  },
+
+  async setCheck(evidenceId, key, ticked) {
+    // Ticks are not photos: they do not make an exported machine "changed since export".
+    await get().updateEvidence(
+      evidenceId,
+      (d) => {
+        const checks = { ...(d.checks ?? {}) };
+        if (ticked) checks[key] = nowISO();
+        else delete checks[key];
+        d.checks = checks;
+      },
+      { touch: false },
+    );
   },
 
   async setRefSource(evidenceId, source) {

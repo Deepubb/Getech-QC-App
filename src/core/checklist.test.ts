@@ -1,6 +1,6 @@
 import * as XLSX from 'xlsx';
 import { describe, expect, it } from 'vitest';
-import { itemCount, searchChecklist, sheetToChecklist } from './checklist';
+import { checkProgress, filterTicked, itemCount, itemKeys, searchChecklist, sheetToChecklist } from './checklist';
 import { readChecklistWorkbook } from './readWorkbook';
 
 /** Like a buyoff checklist: a title, a heading row, merged section rows, blank result columns. */
@@ -79,5 +79,31 @@ describe('readChecklistWorkbook', () => {
     expect(r.sheets.map((s) => [s.machine, itemCount(s)])).toEqual([['SSDLV', 3], ['LMS', 1]]);
     expect(r.sheets[0].items[0]).toMatchObject({ kind: 'section', title: '1. Mechanical' });
     expect(r.skipped).toEqual(['Blank']);
+  });
+});
+
+describe('ticks', () => {
+  const c = sheetToChecklist('SSDLV', SSDLV, new Set(['4:0', '7:0']))!;
+  const keys = itemKeys(c);
+  const k = (title: string) => keys.get(c.items.find((x) => x.title === title)!)!;
+  it('names each item by its section, number and text', () => {
+    expect(keys.size).toBe(3);
+    expect(k('Machine levelling')).toBe('1. mechanical|1.1|machine levelling');
+  });
+  it('keeps a tick when the same checklist is published again, and drops it when the item changes', () => {
+    const again = sheetToChecklist('SSDLV', SSDLV, new Set(['4:0', '7:0']))!;
+    const checks = { [k('Machine levelling')]: '2026-11-30T08:00:00Z' };
+    expect(checkProgress(again, checks)).toEqual({ done: 1, total: 3 });
+    const edited = sheetToChecklist('SSDLV', SSDLV.map((r) => (r[1] === 'Machine levelling' ? [r[0], 'Machine levelling (all feet)', ...r.slice(2)] : r)), new Set(['4:0', '7:0']))!;
+    expect(checkProgress(edited, checks)).toEqual({ done: 0, total: 3 });
+  });
+  it('keeps two identical items in one section apart', () => {
+    const twice = sheetToChecklist('M', [['Item', 'Spec'], ['Check bolt', 'A'], ['Check bolt', 'B']])!;
+    expect(new Set(itemKeys(twice).values()).size).toBe(2);
+  });
+  it('shows what is still to do, or done, with their section headings', () => {
+    const checks = { [k('All guards fitted')]: 'x' };
+    expect(filterTicked(c.items, keys, checks, 'done').map((x) => x.title)).toEqual(['1. Mechanical', 'All guards fitted']);
+    expect(filterTicked(c.items, keys, checks, 'todo').map((x) => x.title)).toEqual(['1. Mechanical', 'Machine levelling', '2. Safety', 'E-stop stops all motion']);
   });
 });

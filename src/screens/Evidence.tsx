@@ -7,6 +7,7 @@ import { Thumb } from '../components/Thumb';
 import { AppBar, ConfirmSheet, Field, Sheet, toast } from '../components/ui';
 import { evidenceBytes, evidencePhotoCount, evidenceProgress, progressOf, safeName, setTitle } from '../core/evidence';
 import { fmtDateTime, fmtSize, plural } from '../core/format';
+import { checkProgress } from '../core/checklist';
 import { refMachine } from '../core/references';
 import type { EvidenceSet } from '../core/types';
 import { getReferenceMeta } from '../data/db';
@@ -29,6 +30,8 @@ export function EvidenceScreen() {
   const hash = list ? listHash(list.folders) : '';
   const change = list && hash !== e.dismissedList ? rebaseOnList(e.folders, list.folders) : null;
   const showChange = !!change && hasChanges(change);
+  const checkSheet = checklists?.sheets.find((s) => s.machine.toLowerCase() === e.machine.toLowerCase());
+  const checks = checkSheet ? checkProgress(checkSheet, e.checks) : { done: 0, total: 0 };
 
   return (
     <div className="shell">
@@ -80,6 +83,24 @@ export function EvidenceScreen() {
           </div>
         </section>
 
+        {checkSheet ? (
+          <Link to={`/checklist?m=${encodeURIComponent(checkSheet.machine)}&e=${e.id}`} className="card card-link stack" style={{ gap: 8 }}>
+            <span className="row">
+              <ClipboardList className="muted" style={{ flex: 'none' }} />
+              <span className="grow">
+                <b>Checklist</b>
+                <span className="small muted tnum" style={{ display: 'block' }}>
+                  {checks.done} of {checks.total} ticked
+                </span>
+              </span>
+              {checks.total && checks.done === checks.total ? <CheckCircle2 style={{ color: 'var(--ok)', flex: 'none' }} /> : <ChevronRight className="muted" style={{ flex: 'none' }} />}
+            </span>
+            <span className="ck-progress">
+              <i style={{ width: `${checks.total ? (checks.done / checks.total) * 100 : 0}%` }} />
+            </span>
+          </Link>
+        ) : null}
+
         <RefSourceCard e={e} />
 
         {e.folders.map((f) => {
@@ -120,15 +141,6 @@ export function EvidenceScreen() {
 
       <Sheet open={menu} onClose={() => setMenu(false)} title={setTitle(e)}>
         <div className="list">
-          {checklists?.sheets.some((s) => s.machine.toLowerCase() === e.machine.toLowerCase()) ? (
-            <button className="li" onClick={() => (setMenu(false), nav(`/checklist?m=${encodeURIComponent(e.machine)}`))}>
-              <ClipboardList className="muted" />
-              <span className="t">
-                <b>Open the {e.machine} checklist</b>
-              </span>
-              <span />
-            </button>
-          ) : null}
           <button className="li" onClick={() => (setMenu(false), setNumber(e.number), setSheet('number'))}>
             <Pencil className="muted" />
             <span className="t">

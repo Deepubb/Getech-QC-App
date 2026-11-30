@@ -99,3 +99,51 @@ export function searchChecklist(c: Checklist, query: string): ChecklistItem[] {
   }
   return out;
 }
+
+/**
+ * A stable name for each item, so its tick survives a newer checklist being published as long as
+ * the item itself (its section, number and text) is unchanged.
+ */
+export function itemKeys(c: Checklist): Map<ChecklistItem, string> {
+  const out = new Map<ChecklistItem, string>();
+  const seen = new Map<string, number>();
+  let section = '';
+  for (const x of c.items) {
+    if (x.kind === 'section') {
+      section = x.title;
+      continue;
+    }
+    const base = [section, x.no ?? '', x.title].map((s) => s.toLowerCase().replace(/\s+/g, ' ').trim()).join('|');
+    // The same item text twice in one section stays two separate ticks.
+    const n = (seen.get(base) ?? 0) + 1;
+    seen.set(base, n);
+    out.set(x, n > 1 ? `${base}#${n}` : base);
+  }
+  return out;
+}
+
+/** How many of this checklist's items are ticked for one machine. */
+export function checkProgress(c: Checklist, checks: Record<string, string> | undefined): { done: number; total: number } {
+  const keys = [...itemKeys(c).values()];
+  return { done: keys.filter((k) => checks?.[k]).length, total: keys.length };
+}
+
+/** Narrows items to those ticked or not, keeping the section headings of what is left. */
+export function filterTicked(items: ChecklistItem[], keys: Map<ChecklistItem, string>, checks: Record<string, string> | undefined, want: 'todo' | 'done'): ChecklistItem[] {
+  const out: ChecklistItem[] = [];
+  let section: ChecklistItem | null = null;
+  for (const x of items) {
+    if (x.kind === 'section') {
+      section = x;
+      continue;
+    }
+    const ticked = !!checks?.[keys.get(x) ?? ''];
+    if (ticked !== (want === 'done')) continue;
+    if (section) {
+      out.push(section);
+      section = null;
+    }
+    out.push(x);
+  }
+  return out;
+}

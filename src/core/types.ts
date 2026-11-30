@@ -89,6 +89,8 @@ export interface EvidenceSet extends SyncFields {
   dismissedList?: string;
   /** Reference photos to show: 'auto' (the saved set, then the latest machine of the type), 'none', or another machine's id. */
   refSource?: string;
+  /** Checklist items ticked for this machine: item key (see itemKeys) → when it was ticked. */
+  checks?: Record<string, string>;
 }
 
 /** The team master list as published to Cloudflare from someone's PC. */

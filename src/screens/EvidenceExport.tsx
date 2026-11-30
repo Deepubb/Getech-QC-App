@@ -4,6 +4,7 @@ import { Link, Navigate, useParams } from 'react-router-dom';
 import { EvidenceChip } from '../components/StatusChip';
 import { AppBar, toast } from '../components/ui';
 import { evidencePhotoCount, ftMissing, isMissing, itemName, itemPath, needOf, setTitle, stillToTake, zipBaseName, zipClashes, zipEntries } from '../core/evidence';
+import { checkProgress } from '../core/checklist';
 import { fmtDateTime, fmtSize, plural } from '../core/format';
 import { nowISO } from '../core/ids';
 import { treeLines } from '../core/tree';
@@ -14,7 +15,7 @@ import { canShareFiles, downloadBlob, shareFiles, toFile } from '../export/share
 
 export function EvidenceExport() {
   const { id = '' } = useParams();
-  const { evidence, settings, updateEvidence, dropOriginals, saveReferences } = useApp();
+  const { evidence, settings, checklists, updateEvidence, dropOriginals, saveReferences } = useApp();
   const e = evidence.find((x) => x.id === id);
   const [pack, setPack] = useState<EvidencePack | null>(null);
   const [progress, setProgress] = useState('Preparing…');
@@ -47,6 +48,9 @@ export function EvidenceExport() {
   const n = evidencePhotoCount(e);
   const missing = e.folders.map((f) => ({ f, items: f.items.filter(isMissing) })).filter((x) => x.items.length);
   const missingCount = missing.reduce((a, x) => a + x.items.reduce((b, i) => b + stillToTake(i), 0), 0);
+  const checkSheet = checklists?.sheets.find((s) => s.machine.toLowerCase() === e.machine.toLowerCase());
+  const checks = checkSheet ? checkProgress(checkSheet, e.checks) : null;
+  const unticked = checks ? checks.total - checks.done : 0;
   const zipFiles = pack ? pack.parts.map((p) => toFile(p.blob, p.name, 'application/zip')) : [];
   const shareable = zipFiles.length > 0 && canShareFiles(zipFiles);
   const markExported = async () => {
@@ -109,6 +113,16 @@ export function EvidenceExport() {
               ))}
             </div>
           </details>
+        ) : null}
+
+        {unticked ? (
+          <div className="banner missing">
+            <TriangleAlert />
+            <span>
+              <b>{plural(unticked, 'checklist item')} not ticked yet.</b> You can still export.{' '}
+              <Link to={`/checklist?m=${encodeURIComponent(e.machine)}&e=${e.id}`}>Open the checklist</Link>
+            </span>
+          </div>
         ) : null}
 
         {finishing ? (
