@@ -1,13 +1,32 @@
 import { create } from 'zustand';
-import { renderStored } from '../camera/processImage';
+import { unzipSync } from 'fflate';
+import { referenceCopy, renderStored } from '../camera/processImage';
 import { toast } from '../components/ui';
 import { itemName, needsFt, safeName } from '../core/evidence';
 import { uid, nowISO } from '../core/ids';
 import { diffLists, type ParsedList } from '../core/masterList';
 import { plural } from '../core/format';
 import { rebaseOnList } from '../core/rebase';
+import { matchZipPath, numberMatches, refKey, refMachine, type RefEntry, type ZipMatch } from '../core/references';
 import type { EvidenceFolder, EvidenceItem, EvidencePhoto, EvidenceSet, MasterList, PhotoEdit, Settings, TeamInfo } from '../core/types';
-import { deleteDoc, deleteOriginals, deletePhotos, getMeta, getOriginal, loadAll, putDoc, putOriginal, putPhoto, saveSettingsDoc, setMeta, wipeDatabase } from './db';
+import {
+  deleteDoc,
+  deleteOriginals,
+  deletePhotos,
+  deleteReferences,
+  getMeta,
+  getOriginal,
+  getPhoto,
+  getReferenceMeta,
+  loadAll,
+  putDoc,
+  putOriginal,
+  putPhoto,
+  putReferences,
+  saveSettingsDoc,
+  setMeta,
+  wipeDatabase,
+} from './db';
 import { fetchTeamMaster, publishTeamMaster, type PublishError } from './remote';
 
 interface AppState {
@@ -22,6 +41,8 @@ interface AppState {
   locked: boolean;
   /** Goes up each time a photo's finished copy is made again, so thumbnails and previews reload. */
   photoRev: Record<string, number>;
+  /** Goes up whenever saved reference photos change, so screens look them up again. */
+  refsRev: number;
 
   init(): Promise<void>;
   saveSettings(patch: Partial<Settings>): Promise<void>;
@@ -48,6 +69,15 @@ interface AppState {
   editPhoto(evidenceId: string, itemId: string, photoId: string, edit: PhotoEdit): Promise<void>;
   /** After export: frees the originals of a machine's photos. */
   dropOriginals(evidenceId: string): Promise<void>;
+
+  /** After export: keeps a machine's photos as the reference set for its type, except names pinned on purpose. */
+  saveReferences(evidenceId: string): Promise<number>;
+  /** "Use as reference": this photo becomes the reference for its name on later machines of the type. */
+  pinReference(evidenceId: string, itemId: string, photoId: string): Promise<void>;
+  /** Reads an export zip shared by the QC lead and keeps its photos as references for a machine type. */
+  importReferences(file: Blob, fileName: string, machine: string, onProgress?: (done: number, total: number) => void): Promise<{ saved: number; unmatched: number }>;
+  removeReferences(machine: string): Promise<void>;
+  setRefSource(evidenceId: string, source: string): Promise<void>;
   setPhotoFt(evidenceId: string, itemId: string, photoId: string, ft: string): Promise<void>;
   deletePhoto(evidenceId: string, itemId: string, photoId: string): Promise<void>;
   addExtraItem(evidenceId: string, folderId: string, path: string[], name: string): Promise<string>;
@@ -60,6 +90,7 @@ const defaultSettings = (): Settings => ({
   splitMB: 90,
   theme: 'system',
   deviceId: uid(),
+  refPeek: true,
 });
 
 const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
@@ -116,6 +147,7 @@ export const useApp = create<AppState>((set, get) => ({
   team: null,
   locked: false,
   photoRev: {},
+  refsRev: 0,
 
   async init() {
     try {
@@ -329,6 +361,110 @@ export const useApp = create<AppState>((set, get) => ({
     if (item) await deletePhotos(item.photos.map((p) => p.id));
   },
 
+  async saveReferences(evidenceId) {
+    const e = get().evidence.find((x) => x.id === evidenceId);
+    if (!e) return 0;
+    const machine = refMachine(e.machine);
+    const pinned = new Set((await getReferenceMeta(machine)).filter((r) => r.pinned).map((r) => r.key));
+    let saved = 0;
+    for (const f of e.folders) {
+      for (const it of f.items) {
+        if (it.extra) continue;
+        for (const [n, ph] of it.photos.entries()) {
+          const key = refKey(e.machine, f.name, it.path, it.name, n + 1);
+          if (pinned.has(key) || ph.pending) continue;
+          const stored = await getPhoto(ph.id);
+          if (!stored) continue;
+          const copy = await referenceCopy(stored.full).catch(() => null);
+          if (!copy) continue;
+          await putReferences([
+            { key, machine, folder: f.name, path: it.path, name: it.name, index: n + 1, ...(ph.ft ? { ft: ph.ft } : {}), source: e.number || e.machine, savedAt: nowISO(), photoId: ph.id, ...copy },
+          ]);
+          saved++;
+        }
+      }
+    }
+    set({ refsRev: get().refsRev + 1 });
+    return saved;
+  },
+
+  async pinReference(evidenceId, itemId, photoId) {
+    const e = get().evidence.find((x) => x.id === evidenceId);
+    const f = e?.folders.find((x) => x.items.some((i) => i.id === itemId));
+    const it = f?.items.find((i) => i.id === itemId);
+    const at = it?.photos.findIndex((p) => p.id === photoId) ?? -1;
+    const stored = await getPhoto(photoId);
+    if (!e || !f || !it || at < 0 || !stored) throw new Error('That photo is no longer on this phone.');
+    const ph = it.photos[at];
+    const copy = await referenceCopy(stored.full);
+    await putReferences([
+      {
+        key: refKey(e.machine, f.name, it.path, it.name, at + 1),
+        machine: refMachine(e.machine),
+        folder: f.name,
+        path: it.path,
+        name: it.name,
+        index: at + 1,
+        ...(ph.ft ? { ft: ph.ft } : {}),
+        source: e.number || e.machine,
+        savedAt: nowISO(),
+        pinned: true,
+        photoId,
+        ...copy,
+      },
+    ]);
+    set({ refsRev: get().refsRev + 1 });
+  },
+
+  async importReferences(file, fileName, machine, onProgress) {
+    const list = get().masterLists.find((l) => sameName(l.machine, machine));
+    if (!list) throw new Error(`There is no master list for ${machine} on this phone.`);
+    const files = unzipSync(new Uint8Array(await file.arrayBuffer()), { filter: (f) => /\.jpe?g$/i.test(f.name) });
+    const found: { match: ZipMatch; file: string; data: Uint8Array }[] = [];
+    let unmatched = 0;
+    for (const [path, data] of Object.entries(files)) {
+      const match = matchZipPath(list.folders, path);
+      if (match) found.push({ match, file: path, data });
+      else unmatched++;
+    }
+    const numbered = numberMatches(list.machine, found);
+    let saved = 0;
+    for (const x of numbered) {
+      onProgress?.(saved, numbered.length);
+      const copy = await referenceCopy(new Blob([x.data as BlobPart], { type: 'image/jpeg' })).catch(() => null);
+      if (!copy) {
+        unmatched++;
+        continue;
+      }
+      const entry: RefEntry = {
+        key: x.key,
+        machine: refMachine(list.machine),
+        folder: x.match.folder,
+        path: x.match.path,
+        name: x.match.name,
+        index: x.index,
+        ...(x.match.ft ? { ft: x.match.ft } : {}),
+        source: fileName,
+        savedAt: nowISO(),
+        pinned: true,
+        ...copy,
+      };
+      await putReferences([entry]);
+      saved++;
+    }
+    set({ refsRev: get().refsRev + 1 });
+    return { saved, unmatched };
+  },
+
+  async removeReferences(machine) {
+    await deleteReferences(refMachine(machine));
+    set({ refsRev: get().refsRev + 1 });
+  },
+
+  async setRefSource(evidenceId, source) {
+    await get().updateEvidence(evidenceId, (d) => void (source === 'auto' ? delete d.refSource : (d.refSource = source)), { touch: false });
+  },
+
   async wipeAll() {
     const keep = { engineerName: get().settings.engineerName };
     await wipeDatabase();
@@ -336,7 +472,7 @@ export const useApp = create<AppState>((set, get) => ({
     await saveSettingsDoc(settings);
     if (get().team) await setMeta('team', get().team);
     // Machine lists are set-up, not work, so they stay.
-    set({ evidence: [], settings });
+    set({ evidence: [], settings, refsRev: get().refsRev + 1 });
   },
 }));
 

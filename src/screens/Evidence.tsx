@@ -1,12 +1,15 @@
-import { CheckCircle2, ChevronRight, MoreHorizontal, Package, Pencil, RefreshCw, Trash2 } from 'lucide-react';
-import { useState } from 'react';
+import { CheckCircle2, ChevronRight, Images, MoreHorizontal, Package, Pencil, RefreshCw, Trash2 } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import { Link, Navigate, useNavigate, useParams } from 'react-router-dom';
 import { ProgressBar } from '../components/ProgressBar';
 import { EvidenceChip } from '../components/StatusChip';
 import { Thumb } from '../components/Thumb';
 import { AppBar, ConfirmSheet, Field, Sheet, toast } from '../components/ui';
 import { evidenceBytes, evidencePhotoCount, evidenceProgress, progressOf, safeName, setTitle } from '../core/evidence';
-import { fmtSize, plural } from '../core/format';
+import { fmtDateTime, fmtSize, plural } from '../core/format';
+import { refMachine } from '../core/references';
+import type { EvidenceSet } from '../core/types';
+import { getReferenceMeta } from '../data/db';
 import { hasChanges, listHash, rebaseOnList } from '../core/rebase';
 import { useApp } from '../data/store';
 
@@ -76,6 +79,8 @@ export function EvidenceScreen() {
             {n !== p.taken ? ` · ${plural(n, 'photo')} in all` : ''}
           </div>
         </section>
+
+        <RefSourceCard e={e} />
 
         {e.folders.map((f) => {
           const fp = progressOf(f.items);
@@ -188,4 +193,86 @@ function describe(c: { added: number; removed: number; kept: number; recounted: 
     c.recounted ? `${plural(c.recounted, 'name')} with a new photo count` : '',
   ].filter(Boolean);
   return `${parts.join(', ')}.`;
+}
+
+/** Which reference photos this machine shows: the saved set for its type, another machine on this phone, or none. */
+function RefSourceCard({ e }: { e: EvidenceSet }) {
+  const { evidence, setRefSource } = useApp();
+  const rev = useApp((s) => s.refsRev);
+  const [open, setOpen] = useState(false);
+  const [saved, setSaved] = useState<{ count: number; sources: string[] }>({ count: 0, sources: [] });
+  useEffect(() => {
+    let alive = true;
+    void getReferenceMeta(refMachine(e.machine)).then((l) => alive && setSaved({ count: l.length, sources: [...new Set(l.map((r) => r.source))] }));
+    return () => {
+      alive = false;
+    };
+  }, [e.machine, rev]);
+  const others = evidence
+    .filter((x) => x.id !== e.id && x.machine.toLowerCase() === e.machine.toLowerCase())
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  const source = e.refSource ?? 'auto';
+  const chosen = others.find((x) => x.id === source);
+  // A chosen machine that has since been deleted falls back to the default.
+  const current = source === 'none' ? 'none' : chosen ? chosen.id : 'auto';
+  const autoLabel = saved.count
+    ? `Saved set · ${saved.sources.slice(0, 2).join(', ')}${saved.sources.length > 2 ? '…' : ''}`
+    : others.length
+      ? `Latest ${e.machine} on this phone · ${others[0].number || others[0].machine}`
+      : 'None yet';
+  const label = current === 'none' ? 'Off' : chosen ? `${chosen.number || chosen.machine} only` : autoLabel;
+  const options: { value: string; title: string; sub: string }[] = [
+    {
+      value: 'auto',
+      title: 'Saved reference photos',
+      sub: saved.count
+        ? `${plural(saved.count, 'photo')} from ${saved.sources.join(', ')}. Names without one use the latest ${e.machine} on this phone.`
+        : `None saved yet: uses the latest ${e.machine} on this phone. Exported machines are saved automatically.`,
+    },
+    ...others.map((x) => ({
+      value: x.id,
+      title: x.number || x.machine,
+      sub: `${plural(x.folders.reduce((a, f) => a + f.items.reduce((b, i) => b + i.photos.length, 0), 0), 'photo')} · ${fmtDateTime(x.updatedAt)}`,
+    })),
+    { value: 'none', title: 'No reference photos', sub: 'Take photos without examples.' },
+  ];
+  return (
+    <>
+      <button className="card card-link" style={{ width: '100%', textAlign: 'left', font: 'inherit', color: 'inherit' }} onClick={() => setOpen(true)}>
+        <span className="row">
+          <Images className="muted" style={{ flex: 'none' }} />
+          <span className="grow" style={{ minWidth: 0 }}>
+            <b>Reference photos</b>
+            <span className="small muted wrap-anywhere" style={{ display: 'block' }}>
+              {label}
+            </span>
+          </span>
+          <ChevronRight className="muted" style={{ flex: 'none' }} />
+        </span>
+      </button>
+      <Sheet open={open} onClose={() => setOpen(false)} title="Reference photos">
+        <div className="list" role="radiogroup" aria-label="Reference photos">
+          {options.map((o) => (
+            <button
+              key={o.value}
+              className="li"
+              role="radio"
+              aria-checked={current === o.value}
+              onClick={async () => {
+                await setRefSource(e.id, o.value);
+                setOpen(false);
+              }}
+            >
+              {current === o.value ? <CheckCircle2 style={{ color: 'var(--accent-ink)' }} /> : <span style={{ width: 24 }} />}
+              <span className="t">
+                <b className="wrap-anywhere">{o.title}</b>
+                <div className="s">{o.sub}</div>
+              </span>
+              <span />
+            </button>
+          ))}
+        </div>
+      </Sheet>
+    </>
+  );
 }

@@ -1,9 +1,11 @@
-import { Camera, Check, Loader2, RotateCcw, RotateCw, X } from 'lucide-react';
+import { Camera, Check, Eye, EyeOff, Loader2, RotateCcw, RotateCw, X } from 'lucide-react';
 import { useEffect, useRef, useState, type PointerEvent } from 'react';
 import { defaultEdit, dragEdit, drawFrame, FRAME, turn } from '../camera/frame';
 import { previewOf } from '../camera/processImage';
 import { safeName } from '../core/evidence';
+import type { Ref } from '../core/references';
 import type { PhotoEdit } from '../core/types';
+import { refCaption, RefImage } from './References';
 import { toast } from './ui';
 
 export type AfterSave = 'done' | 'another' | 'all';
@@ -22,6 +24,7 @@ export function CheckPhoto({
   ftUsed = [],
   fileName,
   rest = 0,
+  reference = null,
   onSave,
   onRetake,
   onDiscard,
@@ -39,6 +42,8 @@ export function CheckPhoto({
   fileName: (ft: string) => string;
   /** More photos from the gallery waiting after this one. */
   rest?: number;
+  /** How this name was photographed on an earlier machine, to compare with. */
+  reference?: Ref | null;
   onSave: (edit: PhotoEdit, ft: string, then: AfterSave) => void;
   onRetake?: () => void;
   onDiscard: () => void;
@@ -47,6 +52,7 @@ export function CheckPhoto({
   const [src, setSrc] = useState<{ canvas: HTMLCanvasElement; width: number; height: number } | null>(null);
   const [edit, setEdit] = useState<PhotoEdit | null>(initial ?? null);
   const [ft, setFt] = useState('');
+  const [compare, setCompare] = useState(false);
   const drag = useRef<{ x: number; y: number; id: number } | null>(null);
   const clean = safeName(ft);
 
@@ -134,6 +140,17 @@ export function CheckPhoto({
             <div className="check-wait">
               <Loader2 className="spin" />
             </div>
+          ) : null}
+          {reference && compare ? (
+            <div className="check-ref">
+              <RefImage r={reference} />
+              <span className="tiny">{refCaption(reference)}</span>
+            </div>
+          ) : null}
+          {reference ? (
+            <button className="check-compare" aria-pressed={compare} onClick={() => setCompare(!compare)}>
+              {compare ? <EyeOff /> : <Eye />} {compare ? 'My photo' : 'Reference'}
+            </button>
           ) : null}
         </div>
 

@@ -87,6 +87,8 @@ export interface EvidenceSet extends SyncFields {
   folders: EvidenceFolder[];
   /** listHash of a newer master list the engineer chose not to apply. */
   dismissedList?: string;
+  /** Reference photos to show: 'auto' (the saved set, then the latest machine of the type), 'none', or another machine's id. */
+  refSource?: string;
 }
 
 /** The team master list as published to Cloudflare from someone's PC. */
@@ -107,6 +109,8 @@ export interface Settings {
   splitMB: number;
   theme: ThemeChoice;
   deviceId: string;
+  /** Show the reference photo before the camera opens, when there is one. */
+  refPeek: boolean;
 }
 
 export interface StoredPhoto {

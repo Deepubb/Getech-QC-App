@@ -1,8 +1,9 @@
-import { Ban, Camera, Check, ChevronRight, Crop, ImagePlus, Loader2, MoreHorizontal, Plus, RotateCcw, Trash2, Undo2 } from 'lucide-react';
+import { Ban, Camera, Check, ChevronRight, Crop, ImagePlus, Loader2, MoreHorizontal, Pin, Plus, RotateCcw, Trash2, Undo2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Navigate, useNavigate, useParams } from 'react-router-dom';
 import { useCamera } from '../components/Camera';
 import { CheckPhoto, type AfterSave } from '../components/CheckPhoto';
+import { refCaption, RefImage, useReferences } from '../components/References';
 import { PhotoView } from '../components/PhotoView';
 import { ProgressBar } from '../components/ProgressBar';
 import { revokeThumb, Thumb } from '../components/Thumb';
@@ -24,6 +25,7 @@ import {
 } from '../core/evidence';
 import { fmtDateTime, plural } from '../core/format';
 import { fillFixture, parseCell, showFixture } from '../core/masterList';
+import type { Ref } from '../core/references';
 import type { EvidenceFolder, EvidenceItem, EvidencePhoto, EvidenceSet, PhotoEdit } from '../core/types';
 import { getOriginal, hasOriginal } from '../data/db';
 import { useApp } from '../data/store';
@@ -54,7 +56,10 @@ type Reframing = { itemId: string; photo: EvidencePhoto; file: Blob };
 
 function FolderView({ e, folder }: { e: EvidenceSet; folder: EvidenceFolder }) {
   const nav = useNavigate();
-  const { addPhoto, addExtraItem, deleteItem, editPhoto } = useApp();
+  const { addPhoto, addExtraItem, deleteItem, editPhoto, settings } = useApp();
+  const refOf = useReferences(e);
+  /** A name whose reference photo is shown before the camera opens. */
+  const [peek, setPeek] = useState<string | null>(null);
   const [last, setLast] = useState<string | undefined>();
   const [filter, setFilter] = useState<Filter>('all');
   const [openItem, setOpenItem] = useState<string | null>(null);
@@ -112,6 +117,12 @@ function FolderView({ e, folder }: { e: EvidenceSet; folder: EvidenceFolder }) {
     else nextChecked(c);
   };
 
+  /** Shows the reference first when there is one (and the engineer wants that), else opens the camera. */
+  const take = (it: EvidenceItem) => {
+    if (settings.refPeek && refOf(folder, it)) setPeek(it.id);
+    else camera.open({ itemId: it.id });
+  };
+
   const openReframe = async (itemId: string, photo: EvidencePhoto) => {
     const file = await getOriginal(photo.id);
     if (file) setReframe({ itemId, photo, file });
@@ -121,6 +132,10 @@ function FolderView({ e, folder }: { e: EvidenceSet; folder: EvidenceFolder }) {
   const shown = folder.items.filter((i) => (filter === 'all' ? true : filter === 'todo' ? isMissing(i) : !isMissing(i)));
   const item = folder.items.find((i) => i.id === openItem);
   const checkItem = check ? folder.items.find((i) => i.id === check.itemId) : undefined;
+  const peekItem = peek ? folder.items.find((i) => i.id === peek) : undefined;
+  const peekRef = peekItem ? refOf(folder, peekItem) : null;
+  /** Which photo of the name is on the check screen, to compare with the same photo of the reference. */
+  const checkNumber = checkItem && check ? (check.replaceId ? checkItem.photos.findIndex((x) => x.id === check.replaceId) + 1 : checkItem.photos.length + 1) : 1;
   const reframeItem = reframe ? folder.items.find((i) => i.id === reframe.itemId) : undefined;
   /** The file name a new photo of `it` gets: the next number, with this FT number filled in. */
   const nameAfter = (it: EvidenceItem, ft: string) => {
@@ -174,7 +189,8 @@ function FolderView({ e, folder }: { e: EvidenceSet; folder: EvidenceFolder }) {
                   key={i.id}
                   item={i}
                   isNext={i.id === next?.id}
-                  onTap={() => (isMissing(i) ? camera.open({ itemId: i.id }) : setOpenItem(i.id))}
+                  reference={i.photos.length ? null : refOf(folder, i, 1)}
+                  onTap={() => (isMissing(i) ? take(i) : setOpenItem(i.id))}
                   onMore={() => setOpenItem(i.id)}
                 />
               ))}
@@ -195,7 +211,7 @@ function FolderView({ e, folder }: { e: EvidenceSet; folder: EvidenceFolder }) {
       <div className="actionbar">
         <div>
           {next ? (
-            <button className="btn btn-accent btn-block" style={{ minHeight: 58 }} disabled={camera.busy} onClick={() => camera.open({ itemId: next.id })}>
+            <button className="btn btn-accent btn-block" style={{ minHeight: 58 }} disabled={camera.busy} onClick={() => take(next)}>
               {camera.busy ? <Loader2 className="spin" /> : <Camera />}
               <span className="wrap-anywhere" style={{ textAlign: 'left' }}>
                 Take next: <b>{itemName(next)}</b>
@@ -228,6 +244,41 @@ function FolderView({ e, folder }: { e: EvidenceSet; folder: EvidenceFolder }) {
           onReframe={(photo) => void openReframe(item.id, photo)}
         />
       ) : null}
+      <Sheet open={!!peekItem && !!peekRef} onClose={() => setPeek(null)} title={peekItem ? itemName(peekItem) : ''}>
+        {peekItem && peekRef ? (
+          <>
+            <div className="ref-peek">
+              <RefImage r={peekRef} />
+              <span className="cap tiny">{refCaption(peekRef)}</span>
+            </div>
+            {needOf(peekItem) > 1 ? (
+              <div className="small muted tnum">
+                Photo {peekItem.photos.length + 1} of {needOf(peekItem)}
+              </div>
+            ) : null}
+            <div className="btn-row">
+              <button
+                className="btn btn-accent"
+                onClick={() => {
+                  setPeek(null);
+                  camera.open({ itemId: peekItem.id });
+                }}
+              >
+                <Camera /> Open camera
+              </button>
+              <button
+                className="btn"
+                onClick={() => {
+                  setPeek(null);
+                  camera.open({ itemId: peekItem.id }, 'gallery');
+                }}
+              >
+                <ImagePlus /> Gallery
+              </button>
+            </div>
+          </>
+        ) : null}
+      </Sheet>
       {check && checkItem ? (
         <CheckPhoto
           key={`${check.itemId}-${check.at}-${check.files.length}`}
@@ -244,6 +295,7 @@ function FolderView({ e, folder }: { e: EvidenceSet; folder: EvidenceFolder }) {
           ftUsed={usedFts(e).slice(0, 8)}
           fileName={(ft) => nameAfter(checkItem, ft)}
           rest={check.files.length - check.at - 1}
+          reference={refOf(folder, checkItem, Math.max(1, checkNumber))}
           onSave={(edit, ft, then) => saveChecked(check, edit, ft, then)}
           onRetake={() => {
             const c = check;
@@ -289,12 +341,15 @@ function ItemRow({
   folder,
   item,
   isNext,
+  reference,
   onTap,
   onMore,
 }: {
   folder: EvidenceFolder;
   item: EvidenceItem;
   isNext: boolean;
+  /** How this name looked on an earlier machine, shown until it has a photo. */
+  reference: Ref | null;
   onTap: () => void;
   onMore: () => void;
 }) {
@@ -312,6 +367,11 @@ function ItemRow({
         ) : item.na ? (
           <span className="thumb slot" aria-hidden="true">
             <Ban />
+          </span>
+        ) : reference ? (
+          <span className="thumb slot ref-slot" aria-hidden="true">
+            <RefImage r={reference} size="thumb" />
+            <Camera />
           </span>
         ) : (
           <span className="thumb slot todo-slot" aria-hidden="true">
@@ -467,8 +527,9 @@ function PhotoSheet({
   onRetake: () => void;
   onReframe: () => void;
 }) {
-  const { deletePhoto, setPhotoFt } = useApp();
+  const { deletePhoto, setPhotoFt, pinReference } = useApp();
   const [confirm, setConfirm] = useState(false);
+  const [pinning, setPinning] = useState(false);
   // The original is kept until the machine is exported; older photos have none.
   const [canReframe, setCanReframe] = useState(false);
   useEffect(() => {
@@ -511,6 +572,25 @@ function PhotoSheet({
           <button className="btn" onClick={onRetake}>
             <RotateCcw /> Retake
           </button>
+          {item.extra ? null : (
+            <button
+              className="btn"
+              disabled={photo.pending || pinning}
+              onClick={async () => {
+                setPinning(true);
+                try {
+                  await pinReference(e.id, item.id, photo.id);
+                  toast(`Saved as the reference for ${itemName(item)} on later ${e.machine} machines.`, 'good');
+                } catch (err) {
+                  toast(err instanceof Error ? err.message : 'Could not save the reference.', 'bad');
+                } finally {
+                  setPinning(false);
+                }
+              }}
+            >
+              {pinning ? <Loader2 className="spin" /> : <Pin />} Use as reference
+            </button>
+          )}
           <button className="btn btn-danger" onClick={() => setConfirm(true)}>
             <Trash2 /> Delete
           </button>

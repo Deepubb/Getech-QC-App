@@ -14,7 +14,7 @@ import { canShareFiles, downloadBlob, shareFiles, toFile } from '../export/share
 
 export function EvidenceExport() {
   const { id = '' } = useParams();
-  const { evidence, settings, updateEvidence, dropOriginals } = useApp();
+  const { evidence, settings, updateEvidence, dropOriginals, saveReferences } = useApp();
   const e = evidence.find((x) => x.id === id);
   const [pack, setPack] = useState<EvidencePack | null>(null);
   const [progress, setProgress] = useState('Preparing…');
@@ -53,6 +53,8 @@ export function EvidenceExport() {
     await updateEvidence(e.id, (d) => void (d.exportedAt = nowISO()), { touch: false });
     // The zip is out: the photos as taken are no longer needed for turning or reframing.
     await dropOriginals(e.id);
+    // Its photos become the examples for the next machine of this type.
+    void saveReferences(e.id).then((n) => n && toast(`${plural(n, 'photo')} kept as references for the next ${e.machine}.`, 'good'));
   };
 
   async function onShare() {

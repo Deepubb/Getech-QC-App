@@ -2,6 +2,7 @@ import { Copy, HardDrive, Loader2, RefreshCw, ShieldCheck, Trash2 } from 'lucide
 import { checkForUpdate } from '../app/updates';
 import { useEffect, useState } from 'react';
 import { MachineLists } from '../components/MachineLists';
+import { ReferenceSettings } from '../components/ReferenceSettings';
 import { TabBar } from '../components/TabBar';
 import { AppBar, ConfirmSheet, Field, toast } from '../components/ui';
 import { fmtSize } from '../core/format';
@@ -37,6 +38,7 @@ export function Settings() {
       <AppBar title="Settings" back={false} />
       <main className="content">
         <MachineLists />
+        <ReferenceSettings />
 
         <section className="card stack">
           <Field label="Your name">

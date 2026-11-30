@@ -1,5 +1,5 @@
 import type { PhotoEdit, StoredPhoto } from '../core/types';
-import { defaultEdit, stampText } from './frame';
+import { defaultEdit, FULL_EDGE, stampText } from './frame';
 import type { RenderReply, RenderRequest } from './photo.worker';
 import { domSurface, renderPhoto } from './render';
 
@@ -79,27 +79,22 @@ function backgroundWorker(): Worker | null {
   return worker;
 }
 
-function inWorker(w: Worker, bitmap: ImageBitmap, edit: PhotoEdit, stamp: string): Promise<RenderReply> {
+function inWorker(w: Worker, bitmap: ImageBitmap, edit: PhotoEdit, stamp: string | null, maxEdge: number): Promise<RenderReply> {
   const id = nextId++;
   return new Promise((resolve) => {
     waiting.set(id, resolve);
-    w.postMessage({ id, bitmap, edit, stamp } satisfies RenderRequest, [bitmap]);
+    w.postMessage({ id, bitmap, edit, stamp, maxEdge } satisfies RenderRequest, [bitmap]);
   });
 }
 
-/**
- * Makes the finished photo from the original: turned and framed as chosen, up to 4096 px wide,
- * stamped with the capture time and re-encoded as high-quality JPEG. Re-encoding drops EXIF, including GPS.
- * Without a framing (photos saved straight from the gallery), upright photos are turned to landscape.
- */
-export async function renderStored(file: Blob, asked: PhotoEdit | undefined, takenAt: Date): Promise<StoredPhoto & { edit: PhotoEdit }> {
-  const stamp = stampText(takenAt);
+/** Renders off the main thread when possible, else on it. */
+async function render(file: Blob, asked: PhotoEdit | undefined, stamp: string | null, maxEdge: number): Promise<StoredPhoto & { edit: PhotoEdit }> {
   const w = backgroundWorker();
   if (w) {
     const d = await decode(file);
     const edit = asked ?? defaultEdit(d.width, d.height);
     if (typeof ImageBitmap !== 'undefined' && d.src instanceof ImageBitmap) {
-      const r = await inWorker(w, d.src, edit, stamp);
+      const r = await inWorker(w, d.src, edit, stamp, maxEdge);
       if (r.ok) return { full: r.full, thumb: r.thumb, edit };
       // Fall back to the main thread with a fresh copy; the worker took the first one.
     } else d.close();
@@ -107,8 +102,23 @@ export async function renderStored(file: Blob, asked: PhotoEdit | undefined, tak
   const d = await decode(file);
   try {
     const edit = asked ?? defaultEdit(d.width, d.height);
-    return { ...(await renderPhoto(d.src, d.width, d.height, edit, stamp, domSurface)), edit };
+    return { ...(await renderPhoto(d.src, d.width, d.height, edit, stamp, domSurface, maxEdge)), edit };
   } finally {
     d.close();
   }
+}
+
+/** A 1280 px copy of a finished photo (and a thumbnail), kept as a reference for later machines. */
+export async function referenceCopy(file: Blob): Promise<StoredPhoto> {
+  const { full, thumb } = await render(file, { rotate: 0, fit: 'fill', x: 0, y: 0 }, null, 1280);
+  return { full, thumb };
+}
+
+/**
+ * Makes the finished photo from the original: turned and framed as chosen, up to 4096 px wide,
+ * stamped with the capture time and re-encoded as high-quality JPEG. Re-encoding drops EXIF, including GPS.
+ * Without a framing (photos saved straight from the gallery), upright photos are turned to landscape.
+ */
+export function renderStored(file: Blob, asked: PhotoEdit | undefined, takenAt: Date): Promise<StoredPhoto & { edit: PhotoEdit }> {
+  return render(file, asked, stampText(takenAt), FULL_EDGE);
 }

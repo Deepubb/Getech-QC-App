@@ -7,16 +7,17 @@ export interface RenderRequest {
   id: number;
   bitmap: ImageBitmap;
   edit: PhotoEdit;
-  stamp: string;
+  stamp: string | null;
+  maxEdge: number;
 }
 export type RenderReply = { id: number; ok: true; full: Blob; thumb: Blob } | { id: number; ok: false; error: string };
 
 const scope = self as unknown as DedicatedWorkerGlobalScope;
 
 scope.onmessage = async (ev: MessageEvent<RenderRequest>) => {
-  const { id, bitmap, edit, stamp } = ev.data;
+  const { id, bitmap, edit, stamp, maxEdge } = ev.data;
   try {
-    const out = await renderPhoto(bitmap, bitmap.width, bitmap.height, edit, stamp, offscreenSurface);
+    const out = await renderPhoto(bitmap, bitmap.width, bitmap.height, edit, stamp, offscreenSurface, maxEdge);
     scope.postMessage({ id, ok: true, ...out } satisfies RenderReply);
   } catch (err) {
     scope.postMessage({ id, ok: false, error: err instanceof Error ? err.message : String(err) } satisfies RenderReply);

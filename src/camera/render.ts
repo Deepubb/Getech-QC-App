@@ -11,13 +11,16 @@ export type MakeSurface = (width: number, height: number) => Surface;
 export const FULL_QUALITY = 0.92;
 const THUMB_QUALITY = 0.7;
 
-/** The finished photo and its list thumbnail, both cut to the chosen landscape frame. */
-export async function renderPhoto(src: CanvasImageSource, width: number, height: number, edit: PhotoEdit, stamp: string, make: MakeSurface) {
-  const f = frameSize(width, height, edit, FULL_EDGE);
+/**
+ * The finished photo and its list thumbnail, both cut to the chosen landscape frame. Without a
+ * stamp and with a smaller `maxEdge`, it makes the copies kept as reference photos.
+ */
+export async function renderPhoto(src: CanvasImageSource, width: number, height: number, edit: PhotoEdit, stamp: string | null, make: MakeSurface, maxEdge = FULL_EDGE) {
+  const f = frameSize(width, height, edit, maxEdge);
   const full = make(f.width, f.height);
   drawFrame(full.ctx, src, width, height, edit, f.width, f.height);
-  drawStamp(full.ctx, stamp, f.width, f.height);
-  const fullBlob = await full.encode(FULL_QUALITY);
+  if (stamp) drawStamp(full.ctx, stamp, f.width, f.height);
+  const fullBlob = await full.encode(maxEdge === FULL_EDGE ? FULL_QUALITY : 0.8);
 
   const t = frameSize(width, height, edit, THUMB_EDGE);
   const thumb = make(t.width, t.height);

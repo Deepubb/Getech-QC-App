@@ -1,4 +1,5 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
+import type { RefEntry, RefMeta } from '../core/references';
 import type { EvidenceSet, MasterList, Settings, StoredPhoto } from '../core/types';
 
 interface QcDB extends DBSchema {
@@ -7,13 +8,15 @@ interface QcDB extends DBSchema {
   photos: { key: string; value: StoredPhoto };
   /** Photos as the camera gave them, kept until the machine is exported so they can be turned or reframed. */
   originals: { key: string; value: Blob };
+  /** Reference photos per machine type, kept after their machines are deleted. */
+  references: { key: string; value: RefEntry; indexes: { machine: string } };
   meta: { key: string; value: unknown };
 }
 
 export type DocStore = 'evidence' | 'masterLists';
 
 const DB_NAME = 'getech-qc';
-const DB_VERSION = 4;
+const DB_VERSION = 5;
 let dbPromise: Promise<IDBPDatabase<QcDB>> | null = null;
 
 /** Every read and write goes through this module, so sync or encryption can be added later in one place. */
@@ -35,6 +38,7 @@ export function db(): Promise<IDBPDatabase<QcDB>> {
         d.createObjectStore('masterLists', { keyPath: 'id' });
       }
       if (oldVersion < 4) d.createObjectStore('originals');
+      if (oldVersion < 5) d.createObjectStore('references', { keyPath: 'key' }).createIndex('machine', 'machine');
     },
   });
   return dbPromise;
@@ -104,10 +108,49 @@ export async function deleteOriginals(ids: string[]): Promise<void> {
   await Promise.all([...ids.map((id) => tx.store.delete(id)), tx.done]);
 }
 
+/** A machine type's reference photos, without loading the pictures. */
+export async function getReferenceMeta(machine: string): Promise<RefMeta[]> {
+  const all = await (await db()).getAllFromIndex('references', 'machine', machine);
+  return all.map(({ full: _f, thumb: _t, ...meta }) => (void _f, void _t, meta));
+}
+
+export async function getReference(key: string): Promise<RefEntry | null> {
+  return (await (await db()).get('references', key)) ?? null;
+}
+
+export async function putReferences(entries: RefEntry[]): Promise<void> {
+  if (!entries.length) return;
+  const tx = (await db()).transaction('references', 'readwrite');
+  await Promise.all([...entries.map((r) => tx.store.put(r)), tx.done]);
+}
+
+/** Every machine type with saved references: how many, and where they came from. */
+export async function referenceSummary(): Promise<{ machine: string; count: number; sources: string[]; savedAt: string }[]> {
+  const out = new Map<string, { machine: string; count: number; sources: Set<string>; savedAt: string }>();
+  let cursor = await (await db()).transaction('references').store.openCursor();
+  while (cursor) {
+    const r = cursor.value;
+    const m = out.get(r.machine) ?? { machine: r.machine, count: 0, sources: new Set<string>(), savedAt: '' };
+    m.count++;
+    m.sources.add(r.source);
+    if (r.savedAt > m.savedAt) m.savedAt = r.savedAt;
+    out.set(r.machine, m);
+    cursor = await cursor.continue();
+  }
+  return [...out.values()].map((m) => ({ ...m, sources: [...m.sources] }));
+}
+
+export async function deleteReferences(machine: string): Promise<void> {
+  const d = await db();
+  const keys = await d.getAllKeysFromIndex('references', 'machine', machine);
+  const tx = d.transaction('references', 'readwrite');
+  await Promise.all([...keys.map((k) => tx.store.delete(k)), tx.done]);
+}
+
 /** Deletes all photo evidence and settings; machine lists are kept. */
 export async function wipeDatabase(): Promise<void> {
   const d = await db();
-  const tx = d.transaction(['evidence', 'photos', 'originals', 'meta'], 'readwrite');
+  const tx = d.transaction(['evidence', 'photos', 'originals', 'references', 'meta'], 'readwrite');
   await Promise.all([...tx.objectStoreNames].map((n) => tx.objectStore(n).clear()));
   await tx.done;
 }

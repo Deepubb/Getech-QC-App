@@ -432,3 +432,23 @@ p { margin: 0; }
 .thumb-wait { position: relative; display: inline-flex; align-items: center; justify-content: center; color: var(--muted); background: var(--na-weak); overflow: hidden; }
 .thumb-wait img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0.5; }
 .thumb-wait svg { position: relative; width: 20px; height: 20px; }
+
+/* Compare with the reference photo on the check screen. */
+.check-ref { position: absolute; inset: 0; background: #1b1d1e; }
+.check-ref img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.check-ref span { position: absolute; left: 8px; top: 8px; padding: 3px 8px; border-radius: 6px; background: rgba(0, 0, 0, 0.6); color: #fff; }
+.check-compare {
+  position: absolute; top: 8px; right: 8px; display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 12px;
+  border-radius: 999px; border: 0; background: rgba(0, 0, 0, 0.62); color: #fff; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
+}
+.check-compare[aria-pressed='true'] { background: var(--accent); color: var(--on-accent); }
+.check-compare svg { width: 16px; height: 16px; }
+
+/* Reference peek before the camera, and reference thumbnails on names still to take. */
+.ref-peek { position: relative; border-radius: 12px; overflow: hidden; background: var(--na-weak); aspect-ratio: 16 / 9; }
+.ref-peek img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.ref-peek .cap { position: absolute; left: 8px; top: 8px; padding: 3px 8px; border-radius: 6px; background: rgba(0, 0, 0, 0.6); color: #fff; }
+.thumb.ref-slot { position: relative; padding: 0; border-style: solid; overflow: hidden; }
+.thumb.ref-slot img { width: 100%; height: 100%; object-fit: cover; opacity: 0.55; filter: grayscale(0.4); }
+.thumb.ref-slot svg { position: absolute; right: 3px; bottom: 3px; width: 16px; height: 16px; padding: 2px; border-radius: 6px; background: var(--surface); color: var(--ink); }
+.check-box { width: 22px; height: 22px; flex: none; margin: 1px 0 0; accent-color: var(--accent-ink); }
