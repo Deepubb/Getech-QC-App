@@ -4,7 +4,8 @@ import type { ListFolder, ListShot, MasterList } from './types';
 /**
  * A master sheet: the first row holds the main folders (one per column), and every cell below
  * a heading is a photo for that folder. "EPSON > Loader Robot" puts the photo "Loader Robot" in
- * the subfolder "EPSON"; a cell without ">" is just the photo name.
+ * the subfolder "EPSON"; a cell without ">" is just the photo name. A number in braces at the end,
+ * "CCTV {3}", asks for that many photos of the name.
  */
 export interface ParsedList {
   machine: string;
@@ -14,14 +15,17 @@ export interface ParsedList {
 
 export const shotKey = (s: ListShot) => [...s.path, s.name].map((p) => p.toLowerCase()).join('/');
 
+const COUNT = /\{\s*(\d{1,2})\s*\}\s*$/;
+
 /** Reads one cell. Returns null when nothing usable is left after cleaning. */
 export function parseCell(cell: unknown): ListShot | null {
-  const parts = String(cell ?? '')
-    .split('>')
-    .map((p) => safeName(p));
+  let text = String(cell ?? '');
+  const count = Number(COUNT.exec(text)?.[1] ?? 1);
+  text = text.replace(COUNT, '');
+  const parts = text.split('>').map((p) => safeName(p));
   const name = parts.pop() ?? '';
   if (!name) return null;
-  return { path: parts.filter(Boolean), name };
+  return { path: parts.filter(Boolean), name, ...(count > 1 ? { count } : {}) };
 }
 
 export function sheetToList(sheetName: string, rows: unknown[][]): ParsedList | null {
@@ -54,7 +58,8 @@ export function sheetToList(sheetName: string, rows: unknown[][]): ParsedList | 
   return folders.some((f) => f.shots.length) ? { machine, folders, warnings } : null;
 }
 
-export const shotCount = (l: Pick<MasterList, 'folders'>) => l.folders.reduce((a, f) => a + f.shots.length, 0);
+/** Photos a list asks for, counting "{3}" names three times. */
+export const shotCount = (l: Pick<MasterList, 'folders'>) => l.folders.reduce((a, f) => a + f.shots.reduce((b, s) => b + (s.count ?? 1), 0), 0);
 
 const PLACEHOLDER = /\{\s*(fixture|ft)\s*\}/gi;
 
@@ -71,13 +76,13 @@ export function fillFixture(text: string, ft: string): string {
 /** How a name with {fixture} reads before an FT number is given: "End Effector_[FT]". */
 export const showFixture = (text: string) => text.replace(PLACEHOLDER, '[FT]');
 
-/** What uploading a new version of a list changes, counted by folder/subfolder/name (repeats count each time). */
+/** What uploading a new version of a list changes, counted by folder/subfolder/name (repeats and "{3}" count each time). */
 export function diffLists(before: Pick<MasterList, 'folders'>, after: Pick<MasterList, 'folders'>) {
   const counts = (l: Pick<MasterList, 'folders'>) => {
     const m = new Map<string, number>();
     for (const f of l.folders) for (const s of f.shots) {
       const k = `${f.name.toLowerCase()}/${shotKey(s)}`;
-      m.set(k, (m.get(k) ?? 0) + 1);
+      m.set(k, (m.get(k) ?? 0) + (s.count ?? 1));
     }
     return m;
   };

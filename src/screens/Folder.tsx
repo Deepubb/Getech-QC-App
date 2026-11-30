@@ -1,17 +1,19 @@
-import { Ban, Camera, Check, ChevronRight, ImagePlus, Loader2, MoreHorizontal, Plus, RotateCcw, Trash2, Undo2 } from 'lucide-react';
-import { useState } from 'react';
+import { Ban, Camera, Check, ChevronRight, Crop, ImagePlus, Loader2, MoreHorizontal, Plus, RotateCcw, Trash2, Undo2 } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import { Navigate, useNavigate, useParams } from 'react-router-dom';
 import { useCamera } from '../components/Camera';
+import { CheckPhoto, type AfterSave } from '../components/CheckPhoto';
 import { PhotoView } from '../components/PhotoView';
 import { ProgressBar } from '../components/ProgressBar';
 import { revokeThumb, Thumb } from '../components/Thumb';
-import { AppBar, ConfirmSheet, Field, Sheet, toast, vibrate } from '../components/ui';
+import { AppBar, ConfirmSheet, Sheet, toast, vibrate } from '../components/ui';
 import {
   groupByPath,
   isMissing,
   itemName,
   itemPath,
   nameClash,
+  needOf,
   needsFt,
   nextMissing,
   photoFileNames,
@@ -21,8 +23,9 @@ import {
   usedFts,
 } from '../core/evidence';
 import { fmtDateTime, plural } from '../core/format';
-import { fillFixture, parseCell } from '../core/masterList';
-import type { EvidenceFolder, EvidenceItem, EvidencePhoto, EvidenceSet } from '../core/types';
+import { fillFixture, parseCell, showFixture } from '../core/masterList';
+import type { EvidenceFolder, EvidenceItem, EvidencePhoto, EvidenceSet, PhotoEdit } from '../core/types';
+import { getOriginal, hasOriginal } from '../data/db';
 import { useApp } from '../data/store';
 
 type Target = { itemId: string; replaceId?: string } | { extra: { path: string[]; name: string } };
@@ -44,16 +47,23 @@ const findFolder = (evidenceId: string, folderId: string) =>
     ?.folders.find((f) => f.id === folderId);
 const findItem = (evidenceId: string, folderId: string, itemId: string) => findFolder(evidenceId, folderId)?.items.find((i) => i.id === itemId);
 
+/** Photos waiting on the check screen: one from the camera, or several picked from the gallery. */
+type Checking = { files: File[]; at: number; itemId: string; replaceId?: string; createdExtra?: boolean };
+/** A saved photo being turned or reframed again from its original. */
+type Reframing = { itemId: string; photo: EvidencePhoto; file: Blob };
+
 function FolderView({ e, folder }: { e: EvidenceSet; folder: EvidenceFolder }) {
   const nav = useNavigate();
-  const { addPhoto, addExtraItem, setPhotoFt } = useApp();
+  const { addPhoto, addExtraItem, deleteItem, editPhoto } = useApp();
   const [last, setLast] = useState<string | undefined>();
   const [filter, setFilter] = useState<Filter>('all');
   const [openItem, setOpenItem] = useState<string | null>(null);
   const [extra, setExtra] = useState(false);
-  /** Photos just taken of a {fixture} item, waiting for their FT number. */
-  const [ftAsk, setFtAsk] = useState<{ itemId: string; photoIds: string[] } | null>(null);
+  const [check, setCheck] = useState<Checking | null>(null);
+  const [reframe, setReframe] = useState<Reframing | null>(null);
   const p = progressOf(folder.items);
+  /** Names still to photograph; the filters count names, the progress bar counts photos. */
+  const todoItems = folder.items.filter(isMissing).length;
   const next = nextMissing(folder.items, last);
   const idx = e.folders.findIndex((f) => f.id === folder.id);
   const nextFolder = e.folders[idx + 1];
@@ -65,30 +75,59 @@ function FolderView({ e, folder }: { e: EvidenceSet; folder: EvidenceFolder }) {
   };
 
   const camera = useCamera<Target>(async (files, t) => {
-    let itemId = 'itemId' in t ? t.itemId : '';
-    if ('extra' in t) itemId = await addExtraItem(e.id, folder.id, t.extra.path, t.extra.name);
-    const ids: string[] = [];
-    for (const [n, f] of files.entries()) {
-      try {
-        ids.push(await addPhoto(e.id, itemId, f, n === 0 && 'replaceId' in t ? t.replaceId : undefined));
-      } catch {
-        toast('A photo could not be read and was skipped.', 'bad');
-      }
-    }
-    if (!ids.length) return;
-    vibrate(15);
-    setLast(itemId);
-    const item = findItem(e.id, folder.id, itemId);
-    if (!item) return;
-    const ask = needsFt(item) ? ids.filter((pid) => !safeName(item.photos.find((x) => x.id === pid)?.ft)) : [];
-    if (ask.length) setFtAsk({ itemId, photoIds: ask });
-    else if (ids.length > 1) toast(`${ids.length} photos saved to ${itemName(item)}.`, 'good');
-    else savedToast(itemId, ids[0]);
+    if ('extra' in t) {
+      const itemId = await addExtraItem(e.id, folder.id, t.extra.path, t.extra.name);
+      setCheck({ files, at: 0, itemId, createdExtra: true });
+    } else setCheck({ files, at: 0, itemId: t.itemId, replaceId: t.replaceId });
   });
+
+  /** Leaves the check screen, or moves on to the next photo picked from the gallery. */
+  const nextChecked = (c: Checking) => {
+    if (c.at + 1 < c.files.length) setCheck({ ...c, at: c.at + 1, replaceId: undefined });
+    else {
+      setCheck(null);
+      // A photo name added on site that ended up with no photo is not kept.
+      const it = findItem(e.id, folder.id, c.itemId);
+      if (c.createdExtra && it && !it.photos.length) void deleteItem(e.id, c.itemId);
+    }
+  };
+
+  const saveChecked = (c: Checking, edit: PhotoEdit, ft: string, then: AfterSave) => {
+    // The camera has to open inside the tap itself, so it goes first; saving carries on behind it.
+    if (then === 'another') camera.open({ itemId: c.itemId });
+    const item = findItem(e.id, folder.id, c.itemId);
+    const saves = [addPhoto(e.id, c.itemId, c.files[c.at], { edit, ft, replaceId: c.replaceId })];
+    if (then === 'all') for (const f of c.files.slice(c.at + 1)) saves.push(addPhoto(e.id, c.itemId, f, {}));
+    vibrate(15);
+    setLast(c.itemId);
+    void Promise.all(saves).then(
+      (ids) => {
+        if (ids.length > 1) toast(`${ids.length} photos saved to ${item ? itemName(item) : 'this name'}.`, 'good');
+        else if (item && needsFt(item) && !ft) toast('Saved without an FT number. Add it before you export.', 'info');
+        else savedToast(c.itemId, ids[0]);
+      },
+      () => toast('The photo could not be saved. Please take it again.', 'bad'),
+    );
+    if (then === 'all' || then === 'another') setCheck(null);
+    else nextChecked(c);
+  };
+
+  const openReframe = async (itemId: string, photo: EvidencePhoto) => {
+    const file = await getOriginal(photo.id);
+    if (file) setReframe({ itemId, photo, file });
+    else toast('The original of this photo is no longer kept, so it cannot be turned. Retake it instead.', 'info');
+  };
 
   const shown = folder.items.filter((i) => (filter === 'all' ? true : filter === 'todo' ? isMissing(i) : !isMissing(i)));
   const item = folder.items.find((i) => i.id === openItem);
-  const ftItem = ftAsk ? folder.items.find((i) => i.id === ftAsk.itemId) : undefined;
+  const checkItem = check ? folder.items.find((i) => i.id === check.itemId) : undefined;
+  const reframeItem = reframe ? folder.items.find((i) => i.id === reframe.itemId) : undefined;
+  /** The file name a new photo of `it` gets: the next number, with this FT number filled in. */
+  const nameAfter = (it: EvidenceItem, ft: string) => {
+    const draft: EvidencePhoto = { id: '__new', takenAt: '', bytes: 0, ...(ft ? { ft } : {}) };
+    const f = { items: folder.items.map((x) => (x.id === it.id ? { ...x, photos: [...x.photos, draft] } : x)) };
+    return showFixture(photoFileNames({ ...it, photos: [...it.photos, draft] }, f).at(-1) ?? '');
+  };
 
   return (
     <div className="shell">
@@ -108,8 +147,8 @@ function FolderView({ e, folder }: { e: EvidenceSet; folder: EvidenceFolder }) {
           {(
             [
               ['all', `All ${folder.items.length}`],
-              ['todo', `To take ${p.missing}`],
-              ['done', `Done ${folder.items.length - p.missing}`],
+              ['todo', `To take ${todoItems}`],
+              ['done', `Done ${folder.items.length - todoItems}`],
             ] as const
           ).map(([k, label]) => (
             <button key={k} role="tab" aria-selected={filter === k} className={filter === k ? 'on' : ''} onClick={() => setFilter(k)}>
@@ -135,7 +174,6 @@ function FolderView({ e, folder }: { e: EvidenceSet; folder: EvidenceFolder }) {
                   key={i.id}
                   item={i}
                   isNext={i.id === next?.id}
-                  busy={camera.busy}
                   onTap={() => (isMissing(i) ? camera.open({ itemId: i.id }) : setOpenItem(i.id))}
                   onMore={() => setOpenItem(i.id)}
                 />
@@ -160,13 +198,8 @@ function FolderView({ e, folder }: { e: EvidenceSet; folder: EvidenceFolder }) {
             <button className="btn btn-accent btn-block" style={{ minHeight: 58 }} disabled={camera.busy} onClick={() => camera.open({ itemId: next.id })}>
               {camera.busy ? <Loader2 className="spin" /> : <Camera />}
               <span className="wrap-anywhere" style={{ textAlign: 'left' }}>
-                {camera.busy ? (
-                  'Saving…'
-                ) : (
-                  <>
-                    Take next: <b>{itemName(next)}</b>
-                  </>
-                )}
+                Take next: <b>{itemName(next)}</b>
+                {needOf(next) > 1 ? <span className="tnum"> · {next.photos.length + 1} of {needOf(next)}</span> : null}
               </span>
             </button>
           ) : nextFolder ? (
@@ -192,28 +225,51 @@ function FolderView({ e, folder }: { e: EvidenceSet; folder: EvidenceFolder }) {
             setOpenItem(null);
             camera.open(t, from);
           }}
+          onReframe={(photo) => void openReframe(item.id, photo)}
         />
       ) : null}
-      {ftAsk && ftItem ? (
-        <FtSheet
-          key={ftAsk.photoIds[0]}
-          e={e}
-          item={ftItem}
-          photoId={ftAsk.photoIds[0]}
-          remaining={ftAsk.photoIds.length - 1}
-          onSave={async (ft, another) => {
-            const photoId = ftAsk.photoIds[0];
-            await setPhotoFt(e.id, ftItem.id, photoId, ft);
-            savedToast(ftItem.id, photoId);
-            const rest = ftAsk.photoIds.slice(1);
-            setFtAsk(rest.length ? { ...ftAsk, photoIds: rest } : null);
-            if (another && !rest.length) camera.open({ itemId: ftItem.id });
+      {check && checkItem ? (
+        <CheckPhoto
+          key={`${check.itemId}-${check.at}-${check.files.length}`}
+          file={check.files[check.at]}
+          title={itemName(checkItem)}
+          sub={
+            check.files.length > 1
+              ? `Photo ${check.at + 1} of ${check.files.length} from the gallery`
+              : needOf(checkItem) > 1 && !check.replaceId
+                ? `Photo ${Math.min(checkItem.photos.length + 1, needOf(checkItem))} of ${needOf(checkItem)}`
+                : undefined
+          }
+          askFt={needsFt(checkItem)}
+          ftUsed={usedFts(e).slice(0, 8)}
+          fileName={(ft) => nameAfter(checkItem, ft)}
+          rest={check.files.length - check.at - 1}
+          onSave={(edit, ft, then) => saveChecked(check, edit, ft, then)}
+          onRetake={() => {
+            const c = check;
+            camera.open({ itemId: c.itemId, ...(c.replaceId ? { replaceId: c.replaceId } : {}) });
+            setCheck(null);
           }}
-          onLater={() => {
-            const rest = ftAsk.photoIds.slice(1);
-            setFtAsk(rest.length ? { ...ftAsk, photoIds: rest } : null);
-            toast('Saved without an FT number. Add it before you export.', 'info');
+          onDiscard={() => nextChecked(check)}
+        />
+      ) : null}
+      {reframe && reframeItem ? (
+        <CheckPhoto
+          key={reframe.photo.id}
+          file={reframe.file}
+          title={itemName(reframeItem)}
+          sub="Turn or reframe this photo"
+          editing
+          initial={reframe.photo.edit}
+          fileName={() => {
+            const at = reframeItem.photos.findIndex((x) => x.id === reframe.photo.id);
+            return photoFileNames(reframeItem, folder)[at] ?? '';
           }}
+          onSave={(edit) => {
+            void editPhoto(e.id, reframe.itemId, reframe.photo.id, edit).then(() => toast('Photo updated.', 'good'));
+            setReframe(null);
+          }}
+          onDiscard={() => setReframe(null)}
         />
       ) : null}
       <ExtraSheet
@@ -233,27 +289,26 @@ function ItemRow({
   folder,
   item,
   isNext,
-  busy,
   onTap,
   onMore,
 }: {
   folder: EvidenceFolder;
   item: EvidenceItem;
   isNext: boolean;
-  busy: boolean;
   onTap: () => void;
   onMore: () => void;
 }) {
   const n = item.photos.length;
+  const need = needOf(item);
   const latest = item.photos[n - 1];
   const fixture = needsFt(item);
   const fts = item.photos.map((x) => safeName(x.ft)).filter(Boolean);
   const noFt = fixture ? n - fts.length : 0;
   return (
     <div className={`li item-row ${isNext ? 'next' : ''}`}>
-      <button className="item-main" onClick={onTap} disabled={busy && isMissing(item)}>
+      <button className="item-main" onClick={onTap}>
         {latest ? (
-          <Thumb id={latest.id} />
+          <Thumb id={latest.id} pending={latest.pending} />
         ) : item.na ? (
           <span className="thumb slot" aria-hidden="true">
             <Ban />
@@ -264,9 +319,14 @@ function ItemRow({
           </span>
         )}
         <span className="t">
-          <b className="wrap-anywhere">{itemName(item)}</b>
+          <b className="wrap-anywhere">
+            {itemName(item)}
+            {need > 1 ? <span className={`count-badge tnum ${n >= need ? 'done' : ''}`}>{Math.min(n, need)}/{need}</span> : null}
+          </b>
           <div className="s">
-            {n ? (
+            {n && n < need && !item.na ? (
+              <span className="tnum">{plural(need - n, 'more photo')} to take</span>
+            ) : n ? (
               <span className="ok-text">
                 <Check size={13} style={{ verticalAlign: '-2px' }} />{' '}
                 {fixture ? (fts.length ? fts.join(', ') : plural(n, 'photo')) : n > 1 ? plural(n, 'photo') : photoFileNames(item, folder)[0]}
@@ -288,85 +348,20 @@ function ItemRow({
   );
 }
 
-/** Asks for the FT number of a photo just taken of a {fixture} item. */
-function FtSheet({
-  e,
-  item,
-  photoId,
-  remaining,
-  onSave,
-  onLater,
-}: {
-  e: EvidenceSet;
-  item: EvidenceItem;
-  photoId: string;
-  remaining: number;
-  onSave: (ft: string, another: boolean) => Promise<void>;
-  onLater: () => void;
-}) {
-  const [ft, setFt] = useState('');
-  const [busy, setBusy] = useState(false);
-  const clean = safeName(ft);
-  const used = usedFts(e).slice(0, 8);
-  const save = async (another: boolean) => {
-    if (!clean || busy) return;
-    setBusy(true);
-    await onSave(clean, another);
-  };
-  return (
-    <Sheet open onClose={onLater} title="FT number">
-      <PhotoView id={photoId} alt={itemName(item)} />
-      <form
-        className="stack"
-        onSubmit={(ev) => {
-          ev.preventDefault();
-          void save(false);
-        }}
-      >
-        <Field label={itemName(item)} hint={clean ? <span className="mono wrap-anywhere">{safeName(fillFixture(item.name, clean))}.jpg</span> : undefined}>
-          <input className="mono" value={ft} onChange={(ev) => setFt(ev.target.value)} placeholder="e.g. FT01" autoFocus autoCapitalize="characters" enterKeyHint="done" />
-        </Field>
-        {used.length ? (
-          <div className="cats">
-            {used.map((f) => (
-              <button key={f} type="button" className={`cat-chip ft-chip ${f.toLowerCase() === clean.toLowerCase() ? 'on' : ''}`} onClick={() => setFt(f)}>
-                {f}
-              </button>
-            ))}
-          </div>
-        ) : null}
-        <button type="submit" className="btn btn-primary btn-block" disabled={!clean || busy}>
-          {remaining ? `Save · ${remaining} more` : 'Save'}
-        </button>
-        <div className="btn-row">
-          {remaining ? (
-            <span />
-          ) : (
-            <button type="button" className="btn" disabled={!clean || busy} onClick={() => void save(true)}>
-              <Camera /> Save and take another FT
-            </button>
-          )}
-          <button type="button" className="btn btn-ghost" onClick={onLater}>
-            Later
-          </button>
-        </div>
-      </form>
-    </Sheet>
-  );
-}
-
 function ItemSheet({
   e,
   folder,
   item,
   onClose,
   onCapture,
+  onReframe,
 }: {
   e: EvidenceSet;
   folder: EvidenceFolder;
   item: EvidenceItem;
   onClose: () => void;
   onCapture: (t: Target, from: 'camera' | 'gallery') => void;
+  onReframe: (photo: EvidencePhoto) => void;
 }) {
   const { updateEvidence, deleteItem } = useApp();
   const [photo, setPhoto] = useState<{ p: EvidencePhoto; index: number } | null>(null);
@@ -390,6 +385,7 @@ function ItemSheet({
         file={names[photo.index] ?? ''}
         onClose={() => setPhoto(null)}
         onRetake={() => onCapture({ itemId: item.id, replaceId: photo.p.id }, 'camera')}
+        onReframe={() => onReframe(current)}
       />
     );
   }
@@ -402,7 +398,7 @@ function ItemSheet({
           <div className="pgrid">
             {item.photos.map((p, i) => (
               <button key={p.id} className="pcell" onClick={() => setPhoto({ p, index: i })} aria-label={`Open ${names[i]}`}>
-                <Thumb id={p.id} className="img" />
+                <Thumb id={p.id} className="img" pending={p.pending} />
                 {fixture && !safeName(p.ft) ? <span className="nm bad">Needs FT number</span> : <span className="nm">{names[i]}</span>}
               </button>
             ))}
@@ -416,6 +412,7 @@ function ItemSheet({
         <div className="btn-row">
           <button className="btn btn-accent" onClick={() => onCapture({ itemId: item.id }, 'camera')}>
             <Camera /> {item.photos.length ? (fixture ? 'Another FT' : 'Add photo') : 'Take photo'}
+            {needOf(item) > 1 ? <span className="tnum"> · {item.photos.length}/{needOf(item)}</span> : null}
           </button>
           <button className="btn" onClick={() => onCapture({ itemId: item.id }, 'gallery')}>
             <ImagePlus /> Gallery
@@ -453,9 +450,34 @@ function ItemSheet({
   );
 }
 
-function PhotoSheet({ e, item, photo, file, onClose, onRetake }: { e: EvidenceSet; item: EvidenceItem; photo: EvidencePhoto; file: string; onClose: () => void; onRetake: () => void }) {
+function PhotoSheet({
+  e,
+  item,
+  photo,
+  file,
+  onClose,
+  onRetake,
+  onReframe,
+}: {
+  e: EvidenceSet;
+  item: EvidenceItem;
+  photo: EvidencePhoto;
+  file: string;
+  onClose: () => void;
+  onRetake: () => void;
+  onReframe: () => void;
+}) {
   const { deletePhoto, setPhotoFt } = useApp();
   const [confirm, setConfirm] = useState(false);
+  // The original is kept until the machine is exported; older photos have none.
+  const [canReframe, setCanReframe] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    void hasOriginal(photo.id).then((v) => alive && setCanReframe(v));
+    return () => {
+      alive = false;
+    };
+  }, [photo.id]);
   const [ft, setFt] = useState(photo.ft ?? '');
   const fixture = needsFt(item);
   const clean = safeName(ft);
@@ -481,6 +503,11 @@ function PhotoSheet({ e, item, photo, file, onClose, onRetake }: { e: EvidenceSe
           </form>
         ) : null}
         <div className="btn-row">
+          {canReframe ? (
+            <button className="btn" disabled={photo.pending} onClick={onReframe}>
+              <Crop /> Turn / reframe
+            </button>
+          ) : null}
           <button className="btn" onClick={onRetake}>
             <RotateCcw /> Retake
           </button>

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ftMissing, groupByPath, itemName, nameClash, needsFt, nextMissing, photoFileNames, progressOf, safeName, usedFts, zipBaseName, zipClashes, zipEntries } from './evidence';
+import { ftMissing, groupByPath, isMissing, itemName, nameClash, needsFt, nextMissing, photoFileNames, progressOf, safeName, stillToTake, usedFts, zipBaseName, zipClashes, zipEntries } from './evidence';
 import { treeLines } from './tree';
 import type { EvidenceItem, EvidenceSet } from './types';
 
@@ -118,5 +118,23 @@ describe('name clashes', () => {
   it('numbers photos of one item the Windows way, and leaves a single photo unnumbered', () => {
     expect(photoFileNames(item('x', 'CCTV', [], ['a']))).toEqual(['CCTV.jpg']);
     expect(photoFileNames(item('x', 'CCTV', [], ['a', 'b', 'c']))).toEqual(['CCTV (1).jpg', 'CCTV (2).jpg', 'CCTV (3).jpg']);
+  });
+});
+
+describe('names that need several photos', () => {
+  const items = [item('1', 'CCTV', [], ['a'], { need: 3 }), item('2', 'Nameplate'), item('3', 'Panel', [], [], { need: 2, na: true })];
+  it('counts progress in photos the list asks for', () => {
+    expect(progressOf(items)).toEqual({ total: 6, taken: 1, na: 2, missing: 3, photos: 1 });
+    expect(stillToTake(items[0])).toBe(2);
+    expect(isMissing(items[0])).toBe(true);
+  });
+  it('stays on a name until it has all its photos, then moves on', () => {
+    expect(nextMissing(items, '1')?.id).toBe('1');
+    const done = [item('1', 'CCTV', [], ['a', 'b', 'c'], { need: 3 }), items[1]];
+    expect(nextMissing(done, '1')?.id).toBe('2');
+    expect(progressOf(done).missing).toBe(1);
+  });
+  it('numbers the photos the Windows way', () => {
+    expect(photoFileNames(item('1', 'CCTV', [], ['a', 'b'], { need: 3 }))).toEqual(['CCTV (1).jpg', 'CCTV (2).jpg']);
   });
 });

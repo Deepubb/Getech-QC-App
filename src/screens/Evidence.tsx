@@ -96,7 +96,7 @@ export function EvidenceScreen() {
               {recent.length ? (
                 <div className="strip">
                   {recent.map((ph) => (
-                    <Thumb key={ph.id} id={ph.id} />
+                    <Thumb key={ph.id} id={ph.id} pending={ph.pending} />
                   ))}
                 </div>
               ) : null}
@@ -155,7 +155,7 @@ export function EvidenceScreen() {
       <ConfirmSheet
         open={sheet === 'apply' && showChange}
         title="Apply new names?"
-        body={`${describe(change ?? { added: 0, removed: 0, kept: 0 })} Photos already taken are kept.`}
+        body={`${describe(change ?? { added: 0, removed: 0, kept: 0, recounted: 0 })} Photos already taken are kept.`}
         confirmLabel="Apply"
         onClose={() => setSheet(null)}
         onConfirm={async () => {
@@ -180,11 +180,12 @@ export function EvidenceScreen() {
   );
 }
 
-function describe(c: { added: number; removed: number; kept: number }): string {
+function describe(c: { added: number; removed: number; kept: number; recounted: number }): string {
   const parts = [
     c.added ? `${plural(c.added, 'new name')} to take` : '',
     c.removed ? `${plural(c.removed, 'name')} removed` : '',
     c.kept ? `${plural(c.kept, 'removed name')} with photos kept` : '',
+    c.recounted ? `${plural(c.recounted, 'name')} with a new photo count` : '',
   ].filter(Boolean);
   return `${parts.join(', ')}.`;
 }

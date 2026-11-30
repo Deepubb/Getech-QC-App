@@ -65,3 +65,14 @@ describe('listHash', () => {
     expect(listHash(list)).not.toBe(listHash([{ name: 'X', shots: [] }]));
   });
 });
+
+describe('photo counts on a newer list', () => {
+  it('takes the new count and reports it as a change', () => {
+    const r = rebaseOnList([{ id: 'f', name: 'MV', items: [item('a', 'CCTV', [], 1)] }], [{ name: 'MV', shots: [{ path: [], name: 'CCTV', count: 3 }] }]);
+    expect(r.folders[0].items[0]).toMatchObject({ id: 'a', need: 3 });
+    expect(r.recounted).toBe(1);
+    expect(hasChanges(r)).toBe(true);
+    const back = rebaseOnList(r.folders, [{ name: 'MV', shots: [{ path: [], name: 'CCTV' }] }]);
+    expect(back.folders[0].items[0].need).toBeUndefined();
+  });
+});

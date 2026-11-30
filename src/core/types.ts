@@ -8,10 +8,13 @@ interface SyncFields {
 /**
  * One photo a master list asks for. A cell "EPSON > Loader Robot" gives path ["EPSON"] and
  * name "Loader Robot"; a cell without ">" has an empty path. The name may hold {fixture}.
+ * "CCTV {3}" asks for three photos of CCTV.
  */
 export interface ListShot {
   path: string[];
   name: string;
+  /** Photos this name needs, when more than one. */
+  count?: number;
 }
 
 /** One column of the master sheet: the column heading is the main folder in the zip. */
@@ -28,12 +31,27 @@ export interface MasterList extends SyncFields {
   source: string;
 }
 
+/**
+ * How a photo sits in its landscape 16:9 frame: turned clockwise in quarter turns, filling the
+ * frame (cropped, `x`/`y` from -1 to 1 choose which part shows) or fitting whole inside it.
+ */
+export interface PhotoEdit {
+  rotate: 0 | 90 | 180 | 270;
+  fit: 'fill' | 'fit';
+  x: number;
+  y: number;
+}
+
 export interface EvidencePhoto {
   id: string;
   takenAt: string;
   bytes: number;
   /** FT number of the fixture in this photo, for names with {fixture}. */
   ft?: string;
+  /** Rotation and framing chosen on the check screen. The original is kept until export, so it can change. */
+  edit?: PhotoEdit;
+  /** Saved as taken, but the finished photo is still being made from the original. */
+  pending?: boolean;
 }
 
 /**
@@ -48,6 +66,8 @@ export interface EvidenceItem {
   extra: boolean;
   na: boolean;
   photos: EvidencePhoto[];
+  /** Photos this name needs, from "{3}" in the list. One when not set. */
+  need?: number;
 }
 
 export interface EvidenceFolder {

@@ -391,3 +391,44 @@ p { margin: 0; }
   background: var(--navy); color: var(--on-navy); box-shadow: var(--shadow-lg); font-size: 14px;
 }
 .locked-bar svg { width: 20px; height: 20px; flex: none; color: var(--accent); }
+
+/* Check photo: the photo as it will be saved, in the landscape frame of the QC report. Dark, like a camera review. */
+.check-screen {
+  position: fixed; inset: 0; z-index: 42; display: flex; flex-direction: column;
+  background: #121415; color: #f2f4f3; animation: fade 0.12s ease;
+  padding: var(--safe-top) 0 var(--safe-bottom);
+}
+.check-head { display: flex; align-items: center; gap: 10px; padding: 10px 8px 10px 16px; }
+.check-head .tiny { color: #aab1b2; }
+.check-head .iconbtn { color: #f2f4f3; }
+.check-head .iconbtn:active { background: #2a2e2f; }
+.check-body { flex: 1; overflow-y: auto; padding: 4px 16px 12px; display: flex; flex-direction: column; gap: 12px; max-width: 760px; width: 100%; margin: 0 auto; }
+.check-frame { position: relative; border-radius: 10px; overflow: hidden; background: #1b1d1e; outline: 1px solid #3a3f40; }
+.check-frame canvas { display: block; width: 100%; aspect-ratio: 16 / 9; touch-action: none; }
+.check-frame canvas.draggable { cursor: grab; }
+.check-wait { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: #aab1b2; }
+.check-tools { display: grid; grid-template-columns: 1fr 1fr 1.2fr; gap: 8px; }
+.check-screen .btn { background: #24282a; color: #f2f4f3; border-color: #3a3f40; }
+.check-screen .btn:disabled { opacity: 0.45; }
+.check-screen .btn-accent { background: var(--accent); color: var(--on-accent); border-color: transparent; }
+.check-screen .btn-ghost { background: transparent; border-color: transparent; color: #c9cfcf; }
+.check-hint { margin: -4px 0 0; color: #aab1b2; text-align: center; }
+.check-name { color: #c9cfcf; text-align: center; }
+.check-ft .label { color: #c9cfcf; }
+.check-ft input { background: #1b1d1e; color: #f2f4f3; border-color: #3a3f40; }
+.check-ft .cat-chip { background: #24282a; color: #f2f4f3; border-color: #3a3f40; }
+.check-ft .cat-chip.on { background: var(--accent); color: var(--on-accent); border-color: transparent; }
+.check-actions { padding: 10px 16px 14px; display: flex; flex-direction: column; gap: 10px; max-width: 760px; width: 100%; margin: 0 auto; border-top: 1px solid #2a2e2f; }
+.check-save { min-height: 54px; font-size: 17px; }
+.seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; border: 1px solid #3a3f40; border-radius: 12px; overflow: hidden; }
+.seg button { border: 0; background: #1b1d1e; color: #c9cfcf; font: inherit; font-weight: 600; min-height: 44px; cursor: pointer; }
+.seg button.on { background: #f2f4f3; color: #121415; }
+
+/* "2/3" on a name that needs several photos. */
+.count-badge { display: inline-block; margin-left: 8px; padding: 1px 7px; border-radius: 999px; font-size: 12px; font-weight: 600; vertical-align: 1px; background: var(--warn-weak); color: var(--warn); }
+.count-badge.done { background: var(--accent-weak); color: var(--accent-ink); }
+
+/* A photo whose finished copy is still being made. */
+.thumb-wait { position: relative; display: inline-flex; align-items: center; justify-content: center; color: var(--muted); background: var(--na-weak); overflow: hidden; }
+.thumb-wait img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0.5; }
+.thumb-wait svg { position: relative; width: 20px; height: 20px; }

@@ -4,10 +4,10 @@ Installable web app (PWA) for QC buyoff photo evidence on iPhone and Android.
 
 1. On a PC, open the app, go to **Settings** and **publish** the team master Excel. Each sheet is one machine, named after the sheet. Every phone picks up the new list when the app opens.
 2. Start photo evidence for a machine and type its machine number (e.g. `SSDLV133`).
-3. Tap each photo name and take the photo; the app names it. Items can be marked not applicable, get extra photos (`Name (1).jpg`, `Name (2).jpg`, the way Windows numbers files) or be added on site.
+3. Tap each photo name and take the photo. A check screen shows it exactly as saved, in the landscape 16:9 frame of the QC report: upright photos are turned to landscape, and the engineer can turn it, choose Fill or Fit, drag it into line, give its FT number and **Save** or **Save + another**. The app names it. Items can be marked not applicable, get extra photos (`Name (1).jpg`, `Name (2).jpg`, the way Windows numbers files) or be added on site.
 4. Export one zip laid out like the sheet. It splits automatically above a size limit (90 MB by default) so each part fits WhatsApp.
 
-There is no login and no server. Everything is stored in the browser (IndexedDB) on the phone until it is exported.
+Phones need the team code once. Photos and progress are stored in the browser (IndexedDB) on the phone until they are exported; the server only holds the app and the master list's names. Each photo's original is kept on the phone until its machine is exported, so it can still be turned or reframed, then deleted.
 
 ## Run it
 
@@ -62,7 +62,7 @@ src/
 ├── app/          App shell, routes, first-run and install gates
 ├── core/         Types, master list reading, naming and zip paths (pure, unit-tested)
 ├── data/         IndexedDB access (db.ts), the app store (store.ts), team list fetch/publish (remote.ts)
-├── camera/       16:9 crop (up to 4096 px), time stamp, EXIF removal
+├── camera/       Landscape 16:9 framing (turn, fill/fit, drag; up to 4096 px), time stamp, EXIF removal, background worker
 ├── export/       Evidence zip builder, split planning, share and download
 ├── components/   Shared UI (app bar, sheets, toasts, thumbnails, camera, machine lists)
 └── screens/      One file per screen
@@ -83,6 +83,7 @@ worker/
 - Row 1 holds the main folders. Every cell below a heading is one photo for that folder.
 - `A > B` puts photo `B` in subfolder `A`. Without `>`, the cell is the photo name.
 - Every row is kept as written. A name the list repeats becomes a second photo to take and is numbered with it: `Name (1).jpg`, `Name (2).jpg`. A name with one photo stays `Name.jpg`. A heading with nothing under it stays as an empty folder.
+- A number in braces at the end asks for that many photos: `CCTV {3}` is taken three times (`CCTV (1).jpg` … `CCTV (3).jpg`), and the app stays on it until all three are taken. It works with fixtures too: `Gripper_{fixture} {4}`.
 - `{fixture}` is a fixture's FT number. After taking such a photo the app asks for its FT number; one name can have photos for many fixtures (`Gripper_FT01.jpg`, `Gripper_FT02.jpg`).
 
 The zip for the table above, for machine `SSDLV133` and fixture `FT07`, is `SSDLV133.zip`:

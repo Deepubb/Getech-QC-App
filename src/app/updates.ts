@@ -20,7 +20,8 @@ export function markCapture(open: boolean) {
 export function safeToUpdate(): boolean {
   if (captureAt && Date.now() - captureAt < CAPTURE_GRACE) return false;
   if (document.visibilityState !== 'visible') return false;
-  if (document.querySelector('.backdrop')) return false;
+  // An open sheet or a photo on the check screen would be lost by a reload.
+  if (document.querySelector('.backdrop, .check-screen')) return false;
   const el = document.activeElement;
   return !(el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
 }

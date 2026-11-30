@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { Link, Navigate, useParams } from 'react-router-dom';
 import { EvidenceChip } from '../components/StatusChip';
 import { AppBar, toast } from '../components/ui';
-import { evidencePhotoCount, ftMissing, isMissing, itemName, itemPath, setTitle, zipBaseName, zipClashes, zipEntries } from '../core/evidence';
+import { evidencePhotoCount, ftMissing, isMissing, itemName, itemPath, needOf, setTitle, stillToTake, zipBaseName, zipClashes, zipEntries } from '../core/evidence';
 import { fmtDateTime, fmtSize, plural } from '../core/format';
 import { nowISO } from '../core/ids';
 import { treeLines } from '../core/tree';
@@ -14,7 +14,7 @@ import { canShareFiles, downloadBlob, shareFiles, toFile } from '../export/share
 
 export function EvidenceExport() {
   const { id = '' } = useParams();
-  const { evidence, settings, updateEvidence } = useApp();
+  const { evidence, settings, updateEvidence, dropOriginals } = useApp();
   const e = evidence.find((x) => x.id === id);
   const [pack, setPack] = useState<EvidencePack | null>(null);
   const [progress, setProgress] = useState('Preparing…');
@@ -22,7 +22,9 @@ export function EvidenceExport() {
   const [saved, setSaved] = useState<Set<string>>(new Set());
   const clashes = e ? zipClashes(e) : [];
   const noFt = e ? ftMissing(e) : [];
-  const blocked = clashes.length > 0 || noFt.length > 0;
+  /** Photos saved moments ago whose finished copy is still being made. */
+  const finishing = e ? e.folders.reduce((a, f) => a + f.items.reduce((b, i) => b + i.photos.filter((ph) => ph.pending).length, 0), 0) : 0;
+  const blocked = clashes.length > 0 || noFt.length > 0 || finishing > 0;
 
   // Build the zip as soon as the screen opens, so Share can run straight from the tap.
   const version = e?.updatedAt;
@@ -44,10 +46,14 @@ export function EvidenceExport() {
   if (!e) return <Navigate to="/" replace />;
   const n = evidencePhotoCount(e);
   const missing = e.folders.map((f) => ({ f, items: f.items.filter(isMissing) })).filter((x) => x.items.length);
-  const missingCount = missing.reduce((a, x) => a + x.items.length, 0);
+  const missingCount = missing.reduce((a, x) => a + x.items.reduce((b, i) => b + stillToTake(i), 0), 0);
   const zipFiles = pack ? pack.parts.map((p) => toFile(p.blob, p.name, 'application/zip')) : [];
   const shareable = zipFiles.length > 0 && canShareFiles(zipFiles);
-  const markExported = () => updateEvidence(e.id, (d) => void (d.exportedAt = nowISO()), { touch: false });
+  const markExported = async () => {
+    await updateEvidence(e.id, (d) => void (d.exportedAt = nowISO()), { touch: false });
+    // The zip is out: the photos as taken are no longer needed for turning or reframing.
+    await dropOriginals(e.id);
+  };
 
   async function onShare() {
     const r = await shareFiles(zipFiles, `${setTitle(e!)} photos`);
@@ -84,12 +90,13 @@ export function EvidenceExport() {
               {missing.map(({ f, items }) => (
                 <div key={f.id}>
                   <Link to={`/evidence/${e.id}/f/${f.id}`}>
-                    <b>{f.name}</b> · {items.length}
+                    <b>{f.name}</b> · {items.reduce((a, i) => a + stillToTake(i), 0)}
                   </Link>
                   <ul className="small">
                     {items.map((i) => (
                       <li key={i.id} className="wrap-anywhere">
                         {[...itemPath(i), itemName(i)].join(' › ')}
+                        {needOf(i) > 1 ? ` (${stillToTake(i)} of ${needOf(i)})` : ''}
                       </li>
                     ))}
                   </ul>
@@ -99,7 +106,11 @@ export function EvidenceExport() {
           </details>
         ) : null}
 
-        {noFt.length ? (
+        {finishing ? (
+          <section className="card row muted">
+            <Loader2 className="spin" /> Finishing {plural(finishing, 'photo')}…
+          </section>
+        ) : noFt.length ? (
           <div className="banner bad">
             <TriangleAlert />
             <span className="stack" style={{ gap: 6 }}>

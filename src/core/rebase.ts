@@ -19,6 +19,8 @@ export interface Rebased {
   removed: number;
   /** Names no longer on the list that have photos; they stay, marked as not on the list. */
   kept: number;
+  /** Names whose "{3}" photo count changed. */
+  recounted: number;
 }
 
 /**
@@ -38,6 +40,7 @@ export function rebaseOnList(current: EvidenceFolder[], list: ListFolder[]): Reb
   }
   const used = new Set<string>();
   let added = 0;
+  let recounted = 0;
 
   const folders: EvidenceFolder[] = list.map((lf) => {
     const existing = current.find((f) => f.name.trim().toLowerCase() === lf.name.trim().toLowerCase());
@@ -45,10 +48,13 @@ export function rebaseOnList(current: EvidenceFolder[], list: ListFolder[]): Reb
       const match = queues.get(key(lf.name, s.path, s.name))?.shift();
       if (match) {
         used.add(match.id);
-        return { ...match, path: s.path, name: s.name, extra: false };
+        if ((match.need ?? 1) !== (s.count ?? 1)) recounted++;
+        const { need: _old, ...rest } = match;
+        void _old;
+        return { ...rest, path: s.path, name: s.name, extra: false, ...(s.count ? { need: s.count } : {}) };
       }
       added++;
-      return { id: uid(), path: s.path, name: s.name, extra: false, na: false, photos: [] };
+      return { id: uid(), path: s.path, name: s.name, extra: false, na: false, photos: [], ...(s.count ? { need: s.count } : {}) };
     });
     return { id: existing?.id ?? uid(), name: lf.name, items };
   });
@@ -68,7 +74,7 @@ export function rebaseOnList(current: EvidenceFolder[], list: ListFolder[]): Reb
       target.items.push({ ...i, extra: true });
     }
   }
-  return { folders, added, removed, kept };
+  return { folders, added, removed, kept, recounted };
 }
 
-export const hasChanges = (r: Rebased) => r.added + r.removed + r.kept > 0;
+export const hasChanges = (r: Rebased) => r.added + r.removed + r.kept + r.recounted > 0;

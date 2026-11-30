@@ -20,6 +20,13 @@ describe('parseCell', () => {
     expect(parseCell('EPSON > Loader Robot Specification')).toEqual({ path: ['EPSON'], name: 'Loader Robot Specification' });
     expect(parseCell('ESD>Drive Drop Pad')).toEqual({ path: ['ESD'], name: 'Drive Drop Pad' });
   });
+  it('reads a photo count in braces at the end', () => {
+    expect(parseCell('CCTV {3}')).toEqual({ path: [], name: 'CCTV', count: 3 });
+    expect(parseCell('EPSON > Loader Robot {2}')).toEqual({ path: ['EPSON'], name: 'Loader Robot', count: 2 });
+    expect(parseCell('Gripper_{fixture} { 4 }')).toEqual({ path: [], name: 'Gripper_{fixture}', count: 4 });
+    expect(parseCell('CCTV {1}')).toEqual({ path: [], name: 'CCTV' });
+    expect(parseCell('{3}')).toBeNull();
+  });
   it('ignores empty cells and an empty name', () => {
     expect(parseCell('')).toBeNull();
     expect(parseCell('EPSON > ')).toBeNull();
@@ -84,5 +91,14 @@ describe('readMasterWorkbook', () => {
       ['SSDHV', 1],
     ]);
     expect(r.skipped).toEqual(['Notes']);
+  });
+});
+
+describe('photo counts', () => {
+  it('counts a "{3}" name three times, and a changed count as a change', () => {
+    const a = sheetToList('M', [['Machine Verification'], ['CCTV {3}'], ['Nameplate']])!;
+    expect(shotCount(a)).toBe(4);
+    const b = sheetToList('M', [['Machine Verification'], ['CCTV {2}'], ['Nameplate']])!;
+    expect(diffLists(a, b)).toEqual({ added: 0, removed: 1 });
   });
 });

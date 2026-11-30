@@ -1,12 +1,13 @@
 import { create } from 'zustand';
-import { processImage } from '../camera/processImage';
-import { needsFt, safeName } from '../core/evidence';
+import { renderStored } from '../camera/processImage';
+import { toast } from '../components/ui';
+import { itemName, needsFt, safeName } from '../core/evidence';
 import { uid, nowISO } from '../core/ids';
 import { diffLists, type ParsedList } from '../core/masterList';
 import { plural } from '../core/format';
 import { rebaseOnList } from '../core/rebase';
-import type { EvidenceFolder, EvidenceItem, EvidencePhoto, EvidenceSet, MasterList, Settings, TeamInfo } from '../core/types';
-import { deleteDoc, deletePhotos, getMeta, loadAll, putDoc, putPhoto, saveSettingsDoc, setMeta, wipeDatabase } from './db';
+import type { EvidenceFolder, EvidenceItem, EvidencePhoto, EvidenceSet, MasterList, PhotoEdit, Settings, TeamInfo } from '../core/types';
+import { deleteDoc, deleteOriginals, deletePhotos, getMeta, getOriginal, loadAll, putDoc, putOriginal, putPhoto, saveSettingsDoc, setMeta, wipeDatabase } from './db';
 import { fetchTeamMaster, publishTeamMaster, type PublishError } from './remote';
 
 interface AppState {
@@ -19,6 +20,8 @@ interface AppState {
   team: TeamInfo | null;
   /** The server asked for the team code: this phone gets no updates until it is entered again. */
   locked: boolean;
+  /** Goes up each time a photo's finished copy is made again, so thumbnails and previews reload. */
+  photoRev: Record<string, number>;
 
   init(): Promise<void>;
   saveSettings(patch: Partial<Settings>): Promise<void>;
@@ -36,8 +39,15 @@ interface AppState {
   createEvidence(listId: string, number: string): Promise<string>;
   updateEvidence(id: string, change: (e: EvidenceSet) => void, opts?: { touch?: boolean }): Promise<void>;
   deleteEvidence(id: string): Promise<void>;
-  /** Stores the photo straight away so it can never be lost. With `replaceId`, it takes that photo's place (and FT number). */
-  addPhoto(evidenceId: string, itemId: string, file: Blob, replaceId?: string): Promise<string>;
+  /**
+   * Stores the photo as taken straight away, so it can never be lost, and makes the finished photo
+   * in the background. With `replaceId`, it takes that photo's place (and FT number).
+   */
+  addPhoto(evidenceId: string, itemId: string, file: Blob, opts: { edit?: PhotoEdit; ft?: string; replaceId?: string }): Promise<string>;
+  /** Turns or reframes a photo again from its original. */
+  editPhoto(evidenceId: string, itemId: string, photoId: string, edit: PhotoEdit): Promise<void>;
+  /** After export: frees the originals of a machine's photos. */
+  dropOriginals(evidenceId: string): Promise<void>;
   setPhotoFt(evidenceId: string, itemId: string, photoId: string, ft: string): Promise<void>;
   deletePhoto(evidenceId: string, itemId: string, photoId: string): Promise<void>;
   addExtraItem(evidenceId: string, folderId: string, path: string[], name: string): Promise<string>;
@@ -105,6 +115,7 @@ export const useApp = create<AppState>((set, get) => ({
   masterLists: [],
   team: null,
   locked: false,
+  photoRev: {},
 
   async init() {
     try {
@@ -121,6 +132,8 @@ export const useApp = create<AppState>((set, get) => ({
       );
       const team = (await getMeta<TeamInfo>('team')) ?? null;
       set({ evidence, masterLists: data.masterLists, settings, team, ready: true });
+      // Photos saved just before the app was closed are finished now.
+      void finishPending();
       // Ask once for persistent storage so the browser does not evict inspections.
       if (!(await getMeta<boolean>('persistAsked')) && navigator.storage?.persist) {
         await setMeta('persistAsked', true);
@@ -227,7 +240,7 @@ export const useApp = create<AppState>((set, get) => ({
       folders: list.folders.map((f) => ({
         id: uid(),
         name: f.name,
-        items: f.shots.map((s) => ({ id: uid(), path: s.path, name: s.name, extra: false, na: false, photos: [] })),
+        items: f.shots.map((s) => ({ id: uid(), path: s.path, name: s.name, extra: false, na: false, photos: [], ...(s.count ? { need: s.count } : {}) })),
       })),
     };
     set({ evidence: [...get().evidence, e] });
@@ -252,20 +265,38 @@ export const useApp = create<AppState>((set, get) => ({
     if (e) await deletePhotos(e.folders.flatMap((f) => f.items.flatMap((i) => i.photos.map((p) => p.id))));
   },
 
-  async addPhoto(evidenceId, itemId, file, replaceId) {
-    const stored = await processImage(file);
-    const photo: EvidencePhoto = { id: uid(), takenAt: nowISO(), bytes: stored.full.size };
-    await putPhoto(photo.id, stored);
+  async addPhoto(evidenceId, itemId, file, { edit, ft, replaceId }) {
+    const photo: EvidencePhoto = { id: uid(), takenAt: nowISO(), bytes: file.size, pending: true, ...(edit ? { edit } : {}) };
+    const clean = safeName(ft);
+    if (clean) photo.ft = clean;
+    await putOriginal(photo.id, file);
     await get().updateEvidence(evidenceId, (e) => {
       const item = findItem(e, itemId);
       if (!item) return;
       const at = replaceId ? item.photos.findIndex((p) => p.id === replaceId) : -1;
-      if (at >= 0) item.photos[at] = { ...photo, ...(item.photos[at].ft ? { ft: item.photos[at].ft } : {}) };
+      if (at >= 0) item.photos[at] = { ...photo, ...(!clean && item.photos[at].ft ? { ft: item.photos[at].ft } : {}) };
       else item.photos.push(photo);
       item.na = false;
     });
     if (replaceId) await deletePhotos([replaceId]);
+    void finishPending();
     return photo.id;
+  },
+
+  async editPhoto(evidenceId, itemId, photoId, edit) {
+    await get().updateEvidence(evidenceId, (e) => {
+      const p = findItem(e, itemId)?.photos.find((x) => x.id === photoId);
+      if (!p) return;
+      p.edit = edit;
+      p.pending = true;
+    });
+    void finishPending();
+  },
+
+  async dropOriginals(evidenceId) {
+    const e = get().evidence.find((x) => x.id === evidenceId);
+    if (!e) return;
+    await deleteOriginals(e.folders.flatMap((f) => f.items.flatMap((i) => i.photos.filter((p) => !p.pending).map((p) => p.id))));
   },
 
   async setPhotoFt(evidenceId, itemId, photoId, ft) {
@@ -308,3 +339,50 @@ export const useApp = create<AppState>((set, get) => ({
     set({ evidence: [], settings });
   },
 }));
+
+let finishing = false;
+
+/**
+ * Makes the finished photo for every photo saved as taken, one at a time so the phone never holds
+ * more than one full-size photo in memory. Runs again whenever a photo is saved or reframed.
+ */
+async function finishPending(): Promise<void> {
+  if (finishing) return;
+  finishing = true;
+  try {
+    for (;;) {
+      const job = useApp
+        .getState()
+        .evidence.flatMap((e) => e.folders.flatMap((f) => f.items.flatMap((item) => item.photos.filter((p) => p.pending).map((photo) => ({ e, item, photo })))))[0];
+      if (!job) break;
+      const { e, item, photo } = job;
+      const asked = JSON.stringify(photo.edit ?? null);
+      try {
+        const file = await getOriginal(photo.id);
+        if (!file) throw new Error('The photo as taken is no longer on this phone.');
+        const { edit, ...stored } = await renderStored(file, photo.edit, new Date(photo.takenAt));
+        await putPhoto(photo.id, stored);
+        await useApp.getState().updateEvidence(e.id, (d) => {
+          const p = findItem(d, item.id)?.photos.find((x) => x.id === photo.id);
+          if (!p) return;
+          p.bytes = stored.full.size;
+          // Reframed again while this one was being made: leave it for the next round.
+          if (JSON.stringify(p.edit ?? null) !== asked) return;
+          p.edit = edit;
+          delete p.pending;
+        });
+      } catch {
+        await useApp.getState().updateEvidence(e.id, (d) => {
+          const it = findItem(d, item.id);
+          if (it) it.photos = it.photos.filter((x) => x.id !== photo.id);
+        });
+        await deletePhotos([photo.id]);
+        toast(`A photo of ${itemName(item)} could not be saved. Please take it again.`, 'bad');
+      }
+      const rev = useApp.getState().photoRev;
+      useApp.setState({ photoRev: { ...rev, [photo.id]: (rev[photo.id] ?? 0) + 1 } });
+    }
+  } finally {
+    finishing = false;
+  }
+}

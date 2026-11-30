@@ -49,10 +49,15 @@ export function photoFileNames(item: EvidenceItem, folder?: Pick<EvidenceFolder,
 export const photoFolder = (folder: Pick<EvidenceFolder, 'name'>, item: Pick<EvidenceItem, 'path'>, photo: Pick<EvidencePhoto, 'ft'>) =>
   [safeName(folder.name), ...photoPath(item, photo)].join('/');
 
+/** Photos the list asks for under this name: one, or the "{3}" count. */
+export const needOf = (i: Pick<EvidenceItem, 'need'>) => Math.max(1, i.need ?? 1);
 export const isTaken = (i: EvidenceItem) => i.photos.length > 0;
-/** Still needed: on the list, no photo yet, not marked not applicable. */
-export const isMissing = (i: EvidenceItem) => !i.extra && !i.na && !isTaken(i);
+/** Photos still to take for this name, unless it is marked not applicable. */
+export const stillToTake = (i: EvidenceItem) => (i.extra || i.na ? 0 : Math.max(0, needOf(i) - i.photos.length));
+/** Still needed: on the list, fewer photos than it asks for, not marked not applicable. */
+export const isMissing = (i: EvidenceItem) => stillToTake(i) > 0;
 
+/** Counted in photos the list asks for, so "CCTV {3}" counts three times. */
 export interface Progress {
   total: number;
   taken: number;
@@ -63,11 +68,12 @@ export interface Progress {
 
 export function progressOf(items: EvidenceItem[]): Progress {
   const listed = items.filter((i) => !i.extra);
+  const sum = (f: (i: EvidenceItem) => number) => listed.reduce((a, i) => a + f(i), 0);
   return {
-    total: listed.length,
-    taken: listed.filter(isTaken).length,
-    na: listed.filter((i) => i.na && !isTaken(i)).length,
-    missing: listed.filter(isMissing).length,
+    total: sum(needOf),
+    taken: sum((i) => Math.min(i.photos.length, needOf(i))),
+    na: sum((i) => (i.na && !isTaken(i) ? needOf(i) : 0)),
+    missing: sum(stillToTake),
     photos: items.reduce((a, i) => a + i.photos.length, 0),
   };
 }
@@ -77,8 +83,13 @@ export const evidenceProgress = (e: EvidenceSet) => progressOf(allItems(e));
 export const evidencePhotoCount = (e: EvidenceSet) => allItems(e).reduce((a, i) => a + i.photos.length, 0);
 export const evidenceBytes = (e: EvidenceSet) => allItems(e).reduce((a, i) => a + i.photos.reduce((b, p) => b + p.bytes, 0), 0);
 
-/** The next item to photograph after `afterId` in list order, wrapping round to the top. */
+/**
+ * The next item to photograph after `afterId` in list order, wrapping round to the top. An item
+ * that has some of its "{3}" photos stays next until it has them all.
+ */
 export function nextMissing(items: EvidenceItem[], afterId?: string): EvidenceItem | undefined {
+  const last = items.find((i) => i.id === afterId);
+  if (last && last.photos.length && isMissing(last)) return last;
   const start = afterId ? items.findIndex((i) => i.id === afterId) + 1 : 0;
   return [...items.slice(start), ...items.slice(0, start)].find(isMissing);
 }
