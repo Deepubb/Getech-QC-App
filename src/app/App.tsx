@@ -6,6 +6,7 @@ import { TeamSync } from '../components/TeamSync';
 import { ToastHost } from '../components/ui';
 import { UpdatePrompt } from '../components/UpdatePrompt';
 import { useApp } from '../data/store';
+import { ChecklistScreen } from '../screens/Checklist';
 import { EvidenceScreen } from '../screens/Evidence';
 import { EvidenceExport } from '../screens/EvidenceExport';
 import { FolderScreen } from '../screens/Folder';
@@ -97,6 +98,7 @@ export function App() {
         <Route path="/evidence/:id" element={<EvidenceScreen />} />
         <Route path="/evidence/:id/f/:folderId" element={<FolderScreen />} />
         <Route path="/evidence/:id/export" element={<EvidenceExport />} />
+        <Route path="/checklist" element={<ChecklistScreen />} />
         <Route path="/settings" element={<Settings />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </ScreenBoundary>

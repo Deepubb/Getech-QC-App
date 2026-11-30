@@ -1,6 +1,7 @@
 import { Copy, HardDrive, Loader2, RefreshCw, ShieldCheck, Trash2 } from 'lucide-react';
 import { checkForUpdate } from '../app/updates';
 import { useEffect, useState } from 'react';
+import { ChecklistSettings } from '../components/ChecklistSettings';
 import { MachineLists } from '../components/MachineLists';
 import { ReferenceSettings } from '../components/ReferenceSettings';
 import { TabBar } from '../components/TabBar';
@@ -39,6 +40,7 @@ export function Settings() {
       <main className="content">
         <MachineLists />
         <ReferenceSettings />
+        <ChecklistSettings />
 
         <section className="card stack">
           <Field label="Your name">

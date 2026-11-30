@@ -1,4 +1,4 @@
-import { Home, Settings } from 'lucide-react';
+import { ClipboardList, Home, Settings } from 'lucide-react';
 import { NavLink } from 'react-router-dom';
 
 export function TabBar() {
@@ -8,6 +8,10 @@ export function TabBar() {
         <NavLink to="/" end>
           <Home />
           Home
+        </NavLink>
+        <NavLink to="/checklist">
+          <ClipboardList />
+          Checklist
         </NavLink>
         <NavLink to="/settings">
           <Settings />

@@ -6,6 +6,7 @@ import { itemName, needsFt, safeName } from '../core/evidence';
 import { uid, nowISO } from '../core/ids';
 import { diffLists, type ParsedList } from '../core/masterList';
 import { plural } from '../core/format';
+import type { ChecklistBook } from '../core/checklist';
 import { rebaseOnList } from '../core/rebase';
 import { matchZipPath, numberMatches, refKey, refMachine, type RefEntry, type ZipMatch } from '../core/references';
 import type { EvidenceFolder, EvidenceItem, EvidencePhoto, EvidenceSet, MasterList, PhotoEdit, Settings, TeamInfo } from '../core/types';
@@ -43,6 +44,8 @@ interface AppState {
   photoRev: Record<string, number>;
   /** Goes up whenever saved reference photos change, so screens look them up again. */
   refsRev: number;
+  /** Machine checklists from the uploaded Excel, for reference only. */
+  checklists: ChecklistBook | null;
 
   init(): Promise<void>;
   saveSettings(patch: Partial<Settings>): Promise<void>;
@@ -78,6 +81,10 @@ interface AppState {
   importReferences(file: Blob, fileName: string, machine: string, onProgress?: (done: number, total: number) => void): Promise<{ saved: number; unmatched: number }>;
   removeReferences(machine: string): Promise<void>;
   setRefSource(evidenceId: string, source: string): Promise<void>;
+
+  /** Replaces the checklists with a newly uploaded Excel. */
+  saveChecklists(book: ChecklistBook): Promise<void>;
+  removeChecklists(): Promise<void>;
   setPhotoFt(evidenceId: string, itemId: string, photoId: string, ft: string): Promise<void>;
   deletePhoto(evidenceId: string, itemId: string, photoId: string): Promise<void>;
   addExtraItem(evidenceId: string, folderId: string, path: string[], name: string): Promise<string>;
@@ -148,6 +155,7 @@ export const useApp = create<AppState>((set, get) => ({
   locked: false,
   photoRev: {},
   refsRev: 0,
+  checklists: null,
 
   async init() {
     try {
@@ -163,7 +171,8 @@ export const useApp = create<AppState>((set, get) => ({
         }),
       );
       const team = (await getMeta<TeamInfo>('team')) ?? null;
-      set({ evidence, masterLists: data.masterLists, settings, team, ready: true });
+      const checklists = (await getMeta<ChecklistBook>('checklists')) ?? null;
+      set({ evidence, masterLists: data.masterLists, settings, team, checklists, ready: true });
       // Photos saved just before the app was closed are finished now.
       void finishPending();
       // Ask once for persistent storage so the browser does not evict inspections.
@@ -465,12 +474,24 @@ export const useApp = create<AppState>((set, get) => ({
     await get().updateEvidence(evidenceId, (d) => void (source === 'auto' ? delete d.refSource : (d.refSource = source)), { touch: false });
   },
 
+  async saveChecklists(book) {
+    await setMeta('checklists', book);
+    set({ checklists: book });
+  },
+
+  async removeChecklists() {
+    await setMeta('checklists', null);
+    set({ checklists: null });
+  },
+
   async wipeAll() {
     const keep = { engineerName: get().settings.engineerName };
     await wipeDatabase();
     const settings = { ...defaultSettings(), ...keep };
     await saveSettingsDoc(settings);
     if (get().team) await setMeta('team', get().team);
+    // Checklists are reference set-up, like machine lists, so they stay.
+    if (get().checklists) await setMeta('checklists', get().checklists);
     // Machine lists are set-up, not work, so they stay.
     set({ evidence: [], settings, refsRev: get().refsRev + 1 });
   },

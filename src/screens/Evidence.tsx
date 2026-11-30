@@ -1,4 +1,4 @@
-import { CheckCircle2, ChevronRight, Images, MoreHorizontal, Package, Pencil, RefreshCw, Trash2 } from 'lucide-react';
+import { CheckCircle2, ChevronRight, ClipboardList, Images, MoreHorizontal, Package, Pencil, RefreshCw, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link, Navigate, useNavigate, useParams } from 'react-router-dom';
 import { ProgressBar } from '../components/ProgressBar';
@@ -16,7 +16,7 @@ import { useApp } from '../data/store';
 export function EvidenceScreen() {
   const { id = '' } = useParams();
   const nav = useNavigate();
-  const { evidence, masterLists, updateEvidence, deleteEvidence, applyList, dismissList } = useApp();
+  const { evidence, masterLists, checklists, updateEvidence, deleteEvidence, applyList, dismissList } = useApp();
   const e = evidence.find((x) => x.id === id);
   const [menu, setMenu] = useState(false);
   const [sheet, setSheet] = useState<'number' | 'delete' | 'apply' | null>(null);
@@ -120,6 +120,15 @@ export function EvidenceScreen() {
 
       <Sheet open={menu} onClose={() => setMenu(false)} title={setTitle(e)}>
         <div className="list">
+          {checklists?.sheets.some((s) => s.machine.toLowerCase() === e.machine.toLowerCase()) ? (
+            <button className="li" onClick={() => (setMenu(false), nav(`/checklist?m=${encodeURIComponent(e.machine)}`))}>
+              <ClipboardList className="muted" />
+              <span className="t">
+                <b>Open the {e.machine} checklist</b>
+              </span>
+              <span />
+            </button>
+          ) : null}
           <button className="li" onClick={() => (setMenu(false), setNumber(e.number), setSheet('number'))}>
             <Pencil className="muted" />
             <span className="t">
