@@ -6,11 +6,11 @@ Installable web app (PWA) for QC buyoff photo evidence on iPhone and Android.
 2. Start photo evidence for a machine and type its machine number (e.g. `SSDLV133`).
 3. Tap each photo name and take the photo. A check screen shows it exactly as saved, in the landscape 16:9 frame of the QC report: upright photos are turned to landscape, and the engineer can turn it, choose Fill or Fit, drag it into line, give its FT number and **Save** or **Save + another**. The app names it. Items can be marked not applicable, get extra photos (`Name (1).jpg`, `Name (2).jpg`, the way Windows numbers files) or be added on site.
    Reference photos show how each name was photographed on an earlier machine of the same type: a thumbnail on names still to take, a quick look before the camera opens (can be turned off in Settings), and **Reference** on the check screen to compare. They come from the last machine of that type on the phone; when a machine is exported its photos are kept as the reference set for its type. **Use as reference** on a photo pins it, and **Settings → Reference photos → Import from an export zip** loads a zip the QC lead shared. Each machine can pick its reference source, or none. Reference photos stay on the phone and are never put in a zip.
-4. Export one zip laid out like the sheet.
+4. Export one zip laid out like the sheet. It splits automatically above a size limit (90 MB by default) so each part fits WhatsApp.
 
-The **Checklist** tab shows the machine checklists for reference while working (nothing is ticked or saved). Upload them in **Settings → Checklists** as one Excel file with one sheet per machine; the heading row, section rows (merged across, or left of the item text) and item rows are shown as written, columns left blank in every row (such as Result) are hidden, and items can be searched. A machine's menu opens its checklist directly. It splits automatically above a size limit (90 MB by default) so each part fits WhatsApp.
+The **Checklist** tab shows the machine checklists for reference while working (nothing is ticked or saved). Publish them from a PC in **Settings → Checklists** as one Excel file with one sheet per machine (or use a file on one phone only); every phone picks up a new version when the app opens, like the master list. The heading row, section rows (merged across, or left of the item text) and item rows are shown as written, columns left blank in every row (such as Result) are hidden, and items can be searched. A machine's menu opens its checklist directly.
 
-Phones need the team code once. Photos and progress are stored in the browser (IndexedDB) on the phone until they are exported; the server only holds the app and the master list's names. Each photo's original is kept on the phone until its machine is exported, so it can still be turned or reframed, then deleted.
+Phones need the team code once. Photos and progress are stored in the browser (IndexedDB) on the phone until they are exported; the server only holds the app, the master list's names and the checklist text. If the phone's browser refuses to store a picture as a Blob (seen on iPhone Safari), it is stored as bytes instead. Each photo's original is kept on the phone until its machine is exported, so it can still be turned or reframed, then deleted.
 
 ## Run it
 
@@ -26,7 +26,7 @@ The camera, install to home screen, offline mode and file sharing only work over
 
 ## Deploy to Cloudflare (Workers)
 
-The app is a Cloudflare Worker: `worker/index.ts` serves the built app from `dist/` and the team master list at `/api/master`. `wrangler.jsonc` holds the settings.
+The app is a Cloudflare Worker: `worker/index.ts` serves the built app from `dist/`, the team master list at `/api/master` and the team checklists at `/api/checklists` (same KV, keys `checklists` and `checklists:previous`). `wrangler.jsonc` holds the settings.
 
 1. In Cloudflare, go to **Workers & Pages → Create → Import a repository** and pick this repository.
 2. Build settings:
@@ -70,9 +70,10 @@ src/
 ├── components/   Shared UI (app bar, sheets, toasts, thumbnails, camera, machine lists)
 └── screens/      One file per screen
 worker/
-├── index.ts      Cloudflare Worker: gate, then the app and /api/master
+├── index.ts      Cloudflare Worker: gate, then the app, /api/master and /api/checklists
 ├── gate.ts       Team code gate in front of every request
-└── master.ts     Team master list (KV storage)
+├── master.ts     Team master list (KV storage)
+└── checklists.ts Team checklists (same KV storage)
 ```
 
 ## Master Excel

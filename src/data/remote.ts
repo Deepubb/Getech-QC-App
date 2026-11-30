@@ -1,38 +1,50 @@
+import type { Checklist } from '../core/checklist';
 import type { TeamMaster } from '../core/types';
 import type { ParsedList } from '../core/masterList';
 
-const URL = '/api/master';
+const MASTER = '/api/master';
+const CHECKLISTS = '/api/checklists';
+
+/** The team's checklists as published from a PC. */
+export interface TeamChecklists {
+  version: string;
+  publishedAt: string;
+  publishedBy: string;
+  source: string;
+  sheets: Checklist[];
+}
 
 /**
- * The latest team master list, or null when there is none, the phone is offline, or publishing is
+ * The latest version at `url`, or null when there is none, the phone is offline, or publishing is
  * not set up. 'locked' means this phone has to enter the team code (again) before it gets updates.
  */
-export async function fetchTeamMaster(): Promise<TeamMaster | null | 'locked'> {
+async function fetchLatest<T extends { version: string }>(url: string, ok: (v: T) => boolean): Promise<T | null | 'locked'> {
   try {
-    const r = await fetch(URL, { cache: 'no-store', headers: { accept: 'application/json' } });
+    const r = await fetch(url, { cache: 'no-store', headers: { accept: 'application/json' } });
     if (r.status === 401) return 'locked';
     if (!r.ok || !r.headers.get('content-type')?.includes('application/json')) return null;
-    const m = (await r.json()) as TeamMaster;
-    return m && typeof m.version === 'string' && Array.isArray(m.lists) ? m : null;
+    const m = (await r.json()) as T;
+    return m && typeof m.version === 'string' && ok(m) ? m : null;
   } catch {
     return null;
   }
 }
 
-export type PublishError = 'locked' | 'not_set_up' | 'no_server' | 'offline' | 'failed';
+export const fetchTeamMaster = () => fetchLatest<TeamMaster>(MASTER, (m) => Array.isArray(m.lists));
+export const fetchTeamChecklists = () => fetchLatest<TeamChecklists>(CHECKLISTS, (m) => Array.isArray(m.sheets));
 
-export async function publishTeamMaster(
-  lists: ParsedList[],
-  source: string,
-  publishedBy: string,
-): Promise<{ ok: true } | { ok: false; error: PublishError; missing?: string[] }> {
+export type PublishError = 'locked' | 'not_set_up' | 'no_server' | 'offline' | 'failed';
+type Published = { ok: true } | { ok: false; error: PublishError; missing?: string[] };
+
+export const publishTeamMaster = (lists: ParsedList[], source: string, publishedBy: string) =>
+  publish(MASTER, { lists: lists.map(({ machine, folders }) => ({ machine, folders })), source, publishedBy });
+
+export const publishTeamChecklists = (sheets: Checklist[], source: string, publishedBy: string) => publish(CHECKLISTS, { sheets, source, publishedBy });
+
+async function publish(url: string, payload: unknown): Promise<Published> {
   let r: Response;
   try {
-    r = await fetch(URL, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ lists: lists.map(({ machine, folders }) => ({ machine, folders })), source, publishedBy }),
-    });
+    r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) });
   } catch {
     return { ok: false, error: 'offline' };
   }

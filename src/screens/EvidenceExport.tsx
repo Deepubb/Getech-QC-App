@@ -54,7 +54,10 @@ export function EvidenceExport() {
     // The zip is out: the photos as taken are no longer needed for turning or reframing.
     await dropOriginals(e.id);
     // Its photos become the examples for the next machine of this type.
-    void saveReferences(e.id).then((n) => n && toast(`${plural(n, 'photo')} kept as references for the next ${e.machine}.`, 'good'));
+    void saveReferences(e.id).then(
+      (n) => n && toast(`${plural(n, 'photo')} kept as references for the next ${e.machine}.`, 'good'),
+      () => undefined,
+    );
   };
 
   async function onShare() {

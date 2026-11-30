@@ -28,7 +28,8 @@ import {
   setMeta,
   wipeDatabase,
 } from './db';
-import { fetchTeamMaster, publishTeamMaster, type PublishError } from './remote';
+import { logProblem } from './problemLog';
+import { fetchTeamChecklists, fetchTeamMaster, publishTeamChecklists, publishTeamMaster, type PublishError } from './remote';
 
 interface AppState {
   ready: boolean;
@@ -46,6 +47,8 @@ interface AppState {
   refsRev: number;
   /** Machine checklists from the uploaded Excel, for reference only. */
   checklists: ChecklistBook | null;
+  /** The team checklists this phone last downloaded. */
+  checklistTeam: TeamInfo | null;
 
   init(): Promise<void>;
   saveSettings(patch: Partial<Settings>): Promise<void>;
@@ -82,9 +85,12 @@ interface AppState {
   removeReferences(machine: string): Promise<void>;
   setRefSource(evidenceId: string, source: string): Promise<void>;
 
-  /** Replaces the checklists with a newly uploaded Excel. */
+  /** Replaces the checklists with a newly uploaded Excel, on this phone only. */
   saveChecklists(book: ChecklistBook): Promise<void>;
   removeChecklists(): Promise<void>;
+  /** Downloads the team checklists if they changed. Returns a line for the engineer, or null when nothing changed. */
+  syncChecklists(): Promise<string | null>;
+  publishChecklists(book: ChecklistBook): Promise<{ ok: true; message: string } | { ok: false; error: PublishError; missing?: string[] }>;
   setPhotoFt(evidenceId: string, itemId: string, photoId: string, ft: string): Promise<void>;
   deletePhoto(evidenceId: string, itemId: string, photoId: string): Promise<void>;
   addExtraItem(evidenceId: string, folderId: string, path: string[], name: string): Promise<string>;
@@ -156,6 +162,7 @@ export const useApp = create<AppState>((set, get) => ({
   photoRev: {},
   refsRev: 0,
   checklists: null,
+  checklistTeam: null,
 
   async init() {
     try {
@@ -172,7 +179,8 @@ export const useApp = create<AppState>((set, get) => ({
       );
       const team = (await getMeta<TeamInfo>('team')) ?? null;
       const checklists = (await getMeta<ChecklistBook>('checklists')) ?? null;
-      set({ evidence, masterLists: data.masterLists, settings, team, checklists, ready: true });
+      const checklistTeam = (await getMeta<TeamInfo>('checklistTeam')) ?? null;
+      set({ evidence, masterLists: data.masterLists, settings, team, checklists, checklistTeam, ready: true });
       // Photos saved just before the app was closed are finished now.
       void finishPending();
       // Ask once for persistent storage so the browser does not evict inspections.
@@ -382,14 +390,18 @@ export const useApp = create<AppState>((set, get) => ({
         for (const [n, ph] of it.photos.entries()) {
           const key = refKey(e.machine, f.name, it.path, it.name, n + 1);
           if (pinned.has(key) || ph.pending) continue;
-          const stored = await getPhoto(ph.id);
-          if (!stored) continue;
-          const copy = await referenceCopy(stored.full).catch(() => null);
-          if (!copy) continue;
-          await putReferences([
-            { key, machine, folder: f.name, path: it.path, name: it.name, index: n + 1, ...(ph.ft ? { ft: ph.ft } : {}), source: e.number || e.machine, savedAt: nowISO(), photoId: ph.id, ...copy },
-          ]);
-          saved++;
+          try {
+            const stored = await getPhoto(ph.id);
+            if (!stored) continue;
+            const copy = await referenceCopy(stored.full);
+            await putReferences([
+              { key, machine, folder: f.name, path: it.path, name: it.name, index: n + 1, ...(ph.ft ? { ft: ph.ft } : {}), source: e.number || e.machine, savedAt: nowISO(), photoId: ph.id, ...copy },
+            ]);
+            saved++;
+          } catch (err) {
+            // A reference is a nice-to-have: one that cannot be kept is skipped, never the export.
+            logProblem(`Reference not kept for ${it.name}: ${err instanceof Error ? `${err.name}: ${err.message}` : String(err)}`);
+          }
         }
       }
     }
@@ -480,8 +492,35 @@ export const useApp = create<AppState>((set, get) => ({
   },
 
   async removeChecklists() {
+    // Forgetting the team version too means "Check now" brings the team checklist back.
     await setMeta('checklists', null);
-    set({ checklists: null });
+    await setMeta('checklistTeam', null);
+    set({ checklists: null, checklistTeam: null });
+  },
+
+  async syncChecklists() {
+    const remote = await fetchTeamChecklists();
+    if (remote === 'locked') {
+      set({ locked: true });
+      return null;
+    }
+    const known = get().checklistTeam;
+    if (!remote || remote.version === known?.version) return null;
+    // The team checklists are the source of truth: a newer publish replaces what this phone has.
+    await get().saveChecklists({ source: remote.source, savedAt: remote.publishedAt, sheets: remote.sheets });
+    const { version, publishedAt, publishedBy, source } = remote;
+    const info = { version, publishedAt, publishedBy, source };
+    await setMeta('checklistTeam', info);
+    set({ checklistTeam: info });
+    const names = remote.sheets.map((s) => s.machine).join(', ');
+    return known ? `Checklist updated: ${names}.` : `Checklist downloaded: ${names}.`;
+  },
+
+  async publishChecklists(book) {
+    const r = await publishTeamChecklists(book.sheets, book.source, get().settings.engineerName);
+    if (!r.ok) return r;
+    await get().syncChecklists();
+    return { ok: true, message: `Checklist published to the team: ${plural(book.sheets.length, 'machine')}.` };
   },
 
   async wipeAll() {
@@ -492,20 +531,25 @@ export const useApp = create<AppState>((set, get) => ({
     if (get().team) await setMeta('team', get().team);
     // Checklists are reference set-up, like machine lists, so they stay.
     if (get().checklists) await setMeta('checklists', get().checklists);
+    if (get().checklistTeam) await setMeta('checklistTeam', get().checklistTeam);
     // Machine lists are set-up, not work, so they stay.
     set({ evidence: [], settings, refsRev: get().refsRev + 1 });
   },
 }));
 
 let finishing = false;
+let retry: ReturnType<typeof setTimeout> | undefined;
 
 /**
  * Makes the finished photo for every photo saved as taken, one at a time so the phone never holds
  * more than one full-size photo in memory. Runs again whenever a photo is saved or reframed.
+ * A photo is only given up when its original is gone or cannot be read; if the phone's storage
+ * refuses for a moment, the photo stays and is tried again shortly.
  */
 async function finishPending(): Promise<void> {
   if (finishing) return;
   finishing = true;
+  clearTimeout(retry);
   try {
     for (;;) {
       const job = useApp
@@ -514,28 +558,39 @@ async function finishPending(): Promise<void> {
       if (!job) break;
       const { e, item, photo } = job;
       const asked = JSON.stringify(photo.edit ?? null);
+      let made: Awaited<ReturnType<typeof renderStored>>;
       try {
         const file = await getOriginal(photo.id);
         if (!file) throw new Error('The photo as taken is no longer on this phone.');
-        const { edit, ...stored } = await renderStored(file, photo.edit, new Date(photo.takenAt));
-        await putPhoto(photo.id, stored);
-        await useApp.getState().updateEvidence(e.id, (d) => {
-          const p = findItem(d, item.id)?.photos.find((x) => x.id === photo.id);
-          if (!p) return;
-          p.bytes = stored.full.size;
-          // Reframed again while this one was being made: leave it for the next round.
-          if (JSON.stringify(p.edit ?? null) !== asked) return;
-          p.edit = edit;
-          delete p.pending;
-        });
-      } catch {
+        made = await renderStored(file, photo.edit, new Date(photo.takenAt));
+      } catch (err) {
+        logProblem(`Photo could not be read: ${err instanceof Error ? err.message : String(err)}`);
         await useApp.getState().updateEvidence(e.id, (d) => {
           const it = findItem(d, item.id);
           if (it) it.photos = it.photos.filter((x) => x.id !== photo.id);
         });
         await deletePhotos([photo.id]);
-        toast(`A photo of ${itemName(item)} could not be saved. Please take it again.`, 'bad');
+        toast(`A photo of ${itemName(item)} could not be read. Please take it again.`, 'bad');
+        continue;
       }
+      const { edit, ...stored } = made;
+      try {
+        await putPhoto(photo.id, stored);
+      } catch (err) {
+        logProblem(`Photo could not be stored yet: ${err instanceof Error ? `${err.name}: ${err.message}` : String(err)}`);
+        toast('This phone could not store a photo just now. It is kept and will be saved again in a moment.', 'bad');
+        retry = setTimeout(() => void finishPending(), 15_000);
+        break;
+      }
+      await useApp.getState().updateEvidence(e.id, (d) => {
+        const p = findItem(d, item.id)?.photos.find((x) => x.id === photo.id);
+        if (!p) return;
+        p.bytes = stored.full.size;
+        // Reframed again while this one was being made: leave it for the next round.
+        if (JSON.stringify(p.edit ?? null) !== asked) return;
+        p.edit = edit;
+        delete p.pending;
+      });
       const rev = useApp.getState().photoRev;
       useApp.setState({ photoRev: { ...rev, [photo.id]: (rev[photo.id] ?? 0) + 1 } });
     }

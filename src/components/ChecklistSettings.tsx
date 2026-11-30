@@ -1,38 +1,65 @@
-import { ClipboardList, Loader2, Trash2, Upload } from 'lucide-react';
+import { ClipboardList, Loader2, RefreshCw, Trash2, Upload, Users } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { itemCount } from '../core/checklist';
 import { fmtDateTime, plural } from '../core/format';
 import { nowISO } from '../core/ids';
 import { useApp } from '../data/store';
+import { publishMessage } from './MachineLists';
 import { ConfirmSheet, toast } from './ui';
 
-/** Settings section: upload the checklist Excel (one sheet per machine) shown in the Checklist tab. */
+/**
+ * Settings section: the checklist Excel (one sheet per machine) shown in the Checklist tab.
+ * Published from a PC, it reaches every phone the next time the app opens, like the master list.
+ */
 export function ChecklistSettings() {
-  const { checklists, saveChecklists, removeChecklists } = useApp();
+  const { checklists, checklistTeam, saveChecklists, removeChecklists, syncChecklists, publishChecklists } = useApp();
   const input = useRef<HTMLInputElement>(null);
-  const [reading, setReading] = useState(false);
+  const mode = useRef<'team' | 'phone'>('team');
+  const [busy, setBusy] = useState(false);
+  const [checking, setChecking] = useState(false);
   const [remove, setRemove] = useState(false);
+
+  const pick = (m: 'team' | 'phone') => {
+    mode.current = m;
+    input.current?.click();
+  };
 
   async function upload(file: File | undefined) {
     if (!file) return;
-    setReading(true);
+    setBusy(true);
     try {
       const { readChecklistWorkbook } = await import('../core/readWorkbook');
-      const r = readChecklistWorkbook(await file.arrayBuffer());
+      let r: ReturnType<typeof readChecklistWorkbook>;
+      try {
+        r = readChecklistWorkbook(await file.arrayBuffer());
+      } catch {
+        toast('That file could not be read. Save it as .xlsx and try again.', 'bad');
+        return;
+      }
       if (!r.sheets.length) {
         toast('No sheet in that file has checklist items.', 'bad');
         return;
       }
-      await saveChecklists({ source: file.name, savedAt: nowISO(), sheets: r.sheets });
-      toast(
-        `Checklist loaded: ${r.sheets.map((s) => `${s.machine} (${itemCount(s)})`).join(', ')}.${r.skipped.length ? ` Empty sheets left out: ${r.skipped.join(', ')}.` : ''}`,
-        'good',
-      );
-    } catch {
-      toast('That file could not be read. Save it as .xlsx and try again.', 'bad');
+      const book = { source: file.name, savedAt: nowISO(), sheets: r.sheets };
+      const summary = r.sheets.map((s) => `${s.machine} (${itemCount(s)})`).join(', ');
+      const skipped = r.skipped.length ? ` Empty sheets left out: ${r.skipped.join(', ')}.` : '';
+      if (mode.current === 'phone') {
+        await saveChecklists(book);
+        toast(`Checklist saved on this phone: ${summary}.${skipped}`, 'good');
+        return;
+      }
+      const p = await publishChecklists(book);
+      toast(p.ok ? `${p.message} ${summary}.${skipped}` : publishMessage(p), p.ok ? 'good' : 'bad');
     } finally {
-      setReading(false);
+      setBusy(false);
     }
+  }
+
+  async function checkNow() {
+    setChecking(true);
+    const message = await syncChecklists();
+    setChecking(false);
+    toast(message ?? (checklistTeam ? 'You have the latest checklist.' : 'No team checklist found yet.'), message ? 'good' : 'info');
   }
 
   return (
@@ -41,6 +68,28 @@ export function ChecklistSettings() {
         <ClipboardList className="muted" />
         <b>Checklists</b>
       </div>
+
+      <div className="banner info">
+        <Users />
+        <span className="stack" style={{ gap: 6 }}>
+          {checklistTeam ? (
+            <span>
+              <b>Team checklist</b> published {fmtDateTime(checklistTeam.publishedAt)}
+              {checklistTeam.publishedBy ? ` by ${checklistTeam.publishedBy}` : ''}.
+            </span>
+          ) : (
+            <span>
+              <b>No team checklist yet.</b>
+            </span>
+          )}
+          <span>
+            <button className="btn btn-sm" disabled={checking} onClick={() => void checkNow()}>
+              {checking ? <Loader2 className="spin" /> : <RefreshCw />} Check now
+            </button>
+          </span>
+        </span>
+      </div>
+
       {checklists ? (
         <>
           <div className="list">
@@ -59,16 +108,20 @@ export function ChecklistSettings() {
             <span className="wrap-anywhere">
               {checklists.source} · {fmtDateTime(checklists.savedAt)}
             </span>
-            <button className="iconbtn" aria-label="Remove the checklists" onClick={() => setRemove(true)}>
+            <button className="iconbtn" aria-label="Remove the checklists from this phone" onClick={() => setRemove(true)}>
               <Trash2 />
             </button>
           </div>
         </>
       ) : (
-        <p className="small muted">Upload one Excel file with one sheet per machine. It shows in the Checklist tab, to look items up.</p>
+        <p className="small muted">One Excel file, one sheet per machine. It shows in the Checklist tab, to look items up.</p>
       )}
-      <button className="btn btn-sm" disabled={reading} onClick={() => input.current?.click()}>
-        {reading ? <Loader2 className="spin" /> : <Upload />} {checklists ? 'Upload a newer checklist Excel' : 'Upload checklist Excel'}
+
+      <button className="btn btn-primary btn-block" disabled={busy} onClick={() => pick('team')}>
+        {busy ? <Loader2 className="spin" /> : <Upload />} Publish checklist Excel to the team
+      </button>
+      <button className="btn btn-ghost btn-sm" disabled={busy} onClick={() => pick('phone')}>
+        Use a file on this phone only
       </button>
       <input
         ref={input}
@@ -82,15 +135,15 @@ export function ChecklistSettings() {
       />
       <ConfirmSheet
         open={remove}
-        title="Remove the checklists?"
-        body="The Checklist tab will be empty until a checklist Excel is uploaded again. Photo evidence is not touched."
+        title="Remove the checklists from this phone?"
+        body="Other phones are not affected. The team checklist comes back the next time this phone checks for it."
         confirmLabel="Remove"
         danger
         onClose={() => setRemove(false)}
         onConfirm={async () => {
           await removeChecklists();
           setRemove(false);
-          toast('Checklists removed.');
+          toast('Checklists removed from this phone.');
         }}
       />
     </section>

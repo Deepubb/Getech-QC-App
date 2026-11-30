@@ -244,7 +244,7 @@ function UploadSheet({
   );
 }
 
-function publishMessage(r: { error: PublishError; missing?: string[] }): string {
+export function publishMessage(r: { error: PublishError; missing?: string[] }): string {
   switch (r.error) {
     case 'locked':
       return 'Enter the team code again first.';
