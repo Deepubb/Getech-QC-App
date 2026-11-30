@@ -27,8 +27,10 @@ export async function buildEvidencePack(
   loadPhoto: (id: string) => Promise<StoredPhoto | null>,
   splitMB: number,
   onProgress?: (message: string) => void,
+  /** Only these photos (by id), when the engineer chose a selection; file names stay as in the full zip. */
+  only?: Set<string>,
 ): Promise<EvidencePack> {
-  const entries = zipEntries(e);
+  const entries = zipEntries(e).filter((z) => !only || only.has(z.photo.id));
   const limit = Math.max(0.1, splitMB) * 1024 * 1024;
   const plan = planParts(entries.map((x) => x.photo.bytes || 1), limit, 4096);
   const base = zipBaseName(e);

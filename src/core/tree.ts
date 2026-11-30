@@ -25,3 +25,35 @@ export function treeLines(paths: string[]): string[] {
   walk(root, '');
   return out;
 }
+
+/** A folder of the zip, for choosing what goes in: its subfolders and its files, in zip order. */
+export interface TreeNode<T> {
+  name: string;
+  /** The folder's path in the zip, e.g. "Machine Verification/EPSON". */
+  key: string;
+  folders: TreeNode<T>[];
+  files: { name: string; value: T }[];
+}
+
+/** Groups "Folder/Subfolder/File.jpg" paths into folders, keeping the order they came in. */
+export function buildTree<T>(entries: { path: string; value: T }[]): TreeNode<T> {
+  const root: TreeNode<T> = { name: '', key: '', folders: [], files: [] };
+  for (const { path, value } of entries) {
+    const parts = path.split('/');
+    const file = parts.pop() ?? '';
+    let at = root;
+    for (const part of parts) {
+      const key = at.key ? `${at.key}/${part}` : part;
+      let next = at.folders.find((f) => f.key === key);
+      if (!next) at.folders.push((next = { name: part, key, folders: [], files: [] }));
+      at = next;
+    }
+    at.files.push({ name: file, value });
+  }
+  return root;
+}
+
+/** Every file under a folder, subfolders included. */
+export function filesUnder<T>(n: TreeNode<T>): T[] {
+  return [...n.files.map((f) => f.value), ...n.folders.flatMap(filesUnder)];
+}
